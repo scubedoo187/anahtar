@@ -6,6 +6,7 @@ import AnahtarPasskeyApprovalLifecycle
 import AnahtarGlobalShortcut
 import AnahtarIdleLock
 import AnahtarDiagnostics
+import AnahtarEntryDestination
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -97,6 +98,7 @@ final class AppModel: ObservableObject {
     @Published var detailFocusRequest = 0
     @Published var newEntryGroup = "General/Web"
     @Published var newEntryTitle = ""
+    @Published var newEntryError: String?
     @Published var newEntryUsername = ""
     @Published var newEntryPassword = ""
     @Published var newEntryURL = ""
@@ -349,6 +351,18 @@ final class AppModel: ObservableObject {
         return passkeys.filter { $0.entry_id == selectedEntryID }
     }
 
+    var availableEntryGroupPaths: [String] {
+        EntryDestinationPolicy.availablePaths(
+            groups.map(\.path),
+            rootPath: rootGroupPath
+        )
+    }
+
+    var canSaveNewEntry: Bool {
+        !newEntryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && availableEntryGroupPaths.contains(newEntryGroup)
+    }
+
 
     private func showToast(_ message: String) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -379,12 +393,25 @@ final class AppModel: ObservableObject {
 
 
     func prepareAddEntry() {
-        newEntryGroup = selectedGroup ?? "General/Web"
+        let availableGroups = availableEntryGroupPaths
+        guard !availableGroups.isEmpty else {
+            statusMessage = L10n.text("items.no_folder")
+            return
+        }
+        guard let destination = EntryDestinationPolicy.preferredPath(
+            selectedPath: selectedGroup,
+            availablePaths: availableGroups
+        ) else {
+            statusMessage = L10n.text("items.no_folder")
+            return
+        }
+        newEntryGroup = destination
         newEntryTitle = ""
         newEntryUsername = ""
         newEntryPassword = ""
         newEntryURL = ""
         newEntryNotes = ""
+        newEntryError = nil
         showAddEntrySheet = true
     }
 
@@ -392,10 +419,11 @@ final class AppModel: ObservableObject {
         guard unlocked else { return }
         let title = newEntryTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = newEntryGroup.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !group.isEmpty else {
-            statusMessage = L10n.text("items.validation")
+        guard !title.isEmpty, availableEntryGroupPaths.contains(group) else {
+            newEntryError = L10n.text("items.validation")
             return
         }
+        newEntryError = nil
         do {
             let report = try backend.addEntry(AddEntryFfiRequest(
                 path: vaultPath,
@@ -417,6 +445,7 @@ final class AppModel: ObservableObject {
             refreshAfterWrite(selecting: report.changed_entry_id)
             statusMessage = writeStatus(report)
         } catch {
+            newEntryError = error.localizedDescription
             statusMessage = error.localizedDescription
         }
     }
@@ -433,6 +462,7 @@ final class AppModel: ObservableObject {
         newEntryPassword = ""
         newEntryURL = ""
         newEntryNotes = ""
+        newEntryError = nil
     }
 
     func deleteSelectedEntry() {
@@ -1363,9 +1393,12 @@ final class AppModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func normalizeGroupPath(_ path: String) -> String {
-        path.replacingOccurrences(of: "^Root/?", with: "", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    private var rootGroupPath: String? {
+        groups.first(where: { !$0.path.contains("/") })?.path
+    }
+
+    func normalizeGroupPath(_ path: String) -> String {
+        EntryDestinationPolicy.normalizedPath(path, rootPath: rootGroupPath)
     }
 
     private func openFilePanel(title: String, allowedExtensions: [String]?) -> URL? {

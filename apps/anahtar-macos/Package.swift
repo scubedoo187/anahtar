@@ -47,9 +47,13 @@ let package = Package(
             name: "AnahtarDiagnostics",
             path: "Sources/AnahtarDiagnostics"
         ),
+        .target(
+            name: "AnahtarEntryDestination",
+            path: "Sources/AnahtarEntryDestination"
+        ),
         .executableTarget(
             name: "AnahtarMac",
-            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics"],
+            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination"],
             path: "Sources/AnahtarMac",
             resources: [.process("Resources")],
             swiftSettings: browserPreviewSwiftSettings,
@@ -86,6 +90,11 @@ let package = Package(
             name: "AnahtarDiagnosticsHarness",
             dependencies: ["AnahtarDiagnostics"],
             path: "Tests/AnahtarDiagnosticsHarness"
+        ),
+        .executableTarget(
+            name: "AnahtarEntryDestinationHarness",
+            dependencies: ["AnahtarEntryDestination"],
+            path: "Tests/AnahtarEntryDestinationHarness"
         )
     ]
 )

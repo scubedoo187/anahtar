@@ -78,6 +78,7 @@
 "items.notes" = "메모";
 "items.keep_password" = "현재 암호를 유지하려면 암호 칸을 비워 두세요.";
 "items.validation" = "폴더를 선택하고 이름을 입력하세요.";
+"items.no_folder" = "항목을 추가하려면 먼저 폴더를 만드세요.";
 "items.select_first" = "먼저 항목을 선택하세요.";
 "items.trash_title" = "항목을 휴지통으로 이동";
 "items.trash_message" = "이 항목을 휴지통으로 옮길까요? 나중에 다시 옮길 수 있습니다.";

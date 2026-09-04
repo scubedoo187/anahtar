@@ -78,6 +78,7 @@
 "items.notes" = "Notes";
 "items.keep_password" = "Leave the password blank to keep the current password.";
 "items.validation" = "Choose a folder and enter a name.";
+"items.no_folder" = "Create a folder before adding an item.";
 "items.select_first" = "Select an item first.";
 "items.trash_title" = "Move Item to Trash";
 "items.trash_message" = "Move this item to Trash? You can move it back later.";

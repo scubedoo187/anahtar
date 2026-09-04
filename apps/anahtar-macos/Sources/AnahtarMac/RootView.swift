@@ -325,20 +325,15 @@ struct GroupListView: View {
     }
 
     private func groupView(_ group: GroupSummary) -> (path: String, name: String, depth: Int, count: Int)? {
-        let path = normalizeGroupPath(group.path)
+        let path = model.normalizeGroupPath(group.path)
         guard !path.isEmpty else { return nil }
         let name = group.name.isEmpty ? path.split(separator: "/").last.map(String.init) ?? path : group.name
         let depth = max(path.split(separator: "/").count - 1, 0)
         let count = model.entries.filter { entry in
-            let entryPath = normalizeGroupPath(entry.group_path)
+            let entryPath = model.normalizeGroupPath(entry.group_path)
             return entryPath == path || entryPath.hasPrefix("\(path)/")
         }.count
         return (path, name, depth, count)
-    }
-
-    private func normalizeGroupPath(_ path: String) -> String {
-        path.replacingOccurrences(of: "^Root/?", with: "", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 }
 struct EntryListView: View {
@@ -505,28 +500,57 @@ struct EntryListView: View {
 
 struct AddEntrySheet: View {
     @EnvironmentObject private var model: AppModel
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("items.new_title"))
                 .font(.title2)
                 .fontWeight(.semibold)
-            TextField(L10n.text("items.folder"), text: $model.newEntryGroup)
-            TextField(L10n.text("items.title"), text: $model.newEntryTitle)
-            TextField(L10n.text("items.username"), text: $model.newEntryUsername)
-            SecureField(L10n.text("items.password"), text: $model.newEntryPassword)
-            TextField(L10n.text("items.website"), text: $model.newEntryURL)
-            TextField(L10n.text("items.notes"), text: $model.newEntryNotes)
+            Picker(L10n.text("items.folder"), selection: $model.newEntryGroup) {
+                ForEach(model.availableEntryGroupPaths, id: \.self) { path in
+                    Text(path).tag(path)
+                }
+            }
+            LabeledContent(L10n.text("items.title")) {
+                TextField(L10n.text("items.title"), text: $model.newEntryTitle)
+                    .focused($titleFocused)
+            }
+            LabeledContent(L10n.text("items.username")) {
+                TextField(L10n.text("items.username"), text: $model.newEntryUsername)
+            }
+            LabeledContent(L10n.text("items.password")) {
+                SecureField(L10n.text("items.password"), text: $model.newEntryPassword)
+            }
+            LabeledContent(L10n.text("items.website")) {
+                TextField(L10n.text("items.website"), text: $model.newEntryURL)
+            }
+            LabeledContent(L10n.text("items.notes")) {
+                TextField(L10n.text("items.notes"), text: $model.newEntryNotes)
+            }
+
+            if let error = model.newEntryError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+
             HStack {
+                Spacer()
+                Button(L10n.text("common.cancel")) { model.cancelAddEntry() }
+                    .keyboardShortcut(.cancelAction)
                 Button(L10n.text("common.save")) { model.saveNewEntry() }
                     .keyboardShortcut(.return, modifiers: [])
-                Button(L10n.text("common.cancel")) { model.cancelAddEntry() }
+                    .disabled(!model.canSaveNewEntry)
             }
         }
         .textFieldStyle(.roundedBorder)
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 520)
         .interactiveDismissDisabled()
+        .onAppear { titleFocused = true }
+        .onChange(of: model.newEntryGroup) { _ in model.newEntryError = nil }
+        .onChange(of: model.newEntryTitle) { _ in model.newEntryError = nil }
     }
 }
 
