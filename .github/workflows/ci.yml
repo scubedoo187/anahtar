@@ -27,3 +27,63 @@ jobs:
           cargo install --path crates/anahtar-cli --root "$tmp" --quiet
           "$tmp/bin/anahtar" --version
           "$tmp/bin/anahtar" completions bash >/tmp/anahtar-completions.bash
+
+  macos-passkey:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Resolve Rust target
+        id: rust-target
+        shell: bash
+        run: |
+          case "$(uname -m)" in
+            arm64) echo "target=aarch64-apple-darwin" >> "$GITHUB_OUTPUT" ;;
+            x86_64) echo "target=x86_64-apple-darwin" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unsupported macOS architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+      - name: Build Rust FFI for Swift
+        run: |
+          rustup target add "${{ steps.rust-target.outputs.target }}"
+          cargo build -p anahtar-ffi --release --target "${{ steps.rust-target.outputs.target }}"
+      - name: Build macOS package
+        run: |
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift build --package-path apps/anahtar-macos
+      - name: Run deterministic macOS passkey harnesses
+        run: |
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarPasskeyBrokerStateHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarPasskeyIpcTransportHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarPasskeyApprovalLifecycleHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarGlobalShortcutHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarIdleLockHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarDiagnosticsHarness
+      - name: Test native host
+        run: cargo test -p anahtar-native-host
+      - name: Check browser extension sources
+        run: |
+          node --test apps/anahtar-browser-extension/test/webauthn-proxy.test.js
+          node --test apps/anahtar-browser-extension/test/https-rp/verifier.test.mjs
+          node --check apps/anahtar-browser-extension/src/background.js
+          node --check apps/anahtar-browser-extension/src/popup.js
+          node --check apps/anahtar-browser-extension/src/webauthn-proxy.js
+          node --check apps/anahtar-browser-extension/scripts/send-native-message.js
+          bash -n apps/anahtar-browser-extension/scripts/install-native-host.sh
+          bash -n apps/anahtar-browser-extension/scripts/prepare-extension.sh
+          bash -n apps/anahtar-browser-extension/scripts/prepare-webauthn-fixture.sh
+          bash -n apps/anahtar-browser-extension/scripts/launch-webauthn-fixture.sh
+          bash -n apps/anahtar-browser-extension/scripts/stop-webauthn-fixture.sh
+          tmp="$(mktemp -d)"
+          apps/anahtar-browser-extension/scripts/prepare-extension.sh --browser chrome --output "$tmp/chrome"
+          apps/anahtar-browser-extension/scripts/prepare-extension.sh --browser firefox --output "$tmp/firefox"
+          node -e 'const fs=require("node:fs"); const chrome=JSON.parse(fs.readFileSync(process.argv[1])); const firefox=JSON.parse(fs.readFileSync(process.argv[2])); if (!chrome.permissions.includes("webAuthenticationProxy") || firefox.permissions.includes("webAuthenticationProxy")) process.exit(1)' "$tmp/chrome/manifest.json" "$tmp/firefox/manifest.json"

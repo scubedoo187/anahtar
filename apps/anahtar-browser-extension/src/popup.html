@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title data-i18n="popupTitle">Anahtar Browser Sign-in</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <h1 data-i18n="popupTitle">Anahtar Browser Sign-in</h1>
+
+    <section class="alpha-status coming-soon" aria-live="polite">
+      <h2 data-i18n="comingSoonTitle">Coming Soon</h2>
+      <p data-i18n="comingSoonDescription">Signing in to websites with Anahtar passkeys will be available in a future update.</p>
+    </section>
+
+    <details class="developer-tools">
+      <summary data-i18n="developerPreview">Developer Preview</summary>
+      <p class="warning" data-i18n="developerWarning">Use only test accounts and copied test vaults.</p>
+
+      <section class="alpha-status" aria-live="polite">
+        <h2 data-i18n="browserConnection">Browser connection</h2>
+        <p id="proxy-status" data-i18n="checkingConnection">Checking availability…</p>
+        <div class="proxy-actions">
+          <button id="enable-proxy" type="button" data-i18n="enablePreview">Enable preview</button>
+          <button id="disable-proxy" type="button" data-i18n="disablePreview">Disable preview</button>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-i18n="statusTitle">Status</h2>
+        <pre id="response" aria-live="polite" data-i18n="noRequest">No request sent.</pre>
+      </section>
+
+      <form id="assert-form">
+        <label>
+          <span>RP ID</span>
+          <input id="rp-id" name="rpId" value="example.com" autocomplete="off" required>
+        </label>
+        <label>
+          <span>Origin</span>
+          <input id="origin" name="origin" value="https://example.com" autocomplete="off" required>
+        </label>
+        <label>
+          <span>Challenge (base64url, no padding)</span>
+          <input id="challenge" name="challenge" value="Y2hhbGxlbmdl" autocomplete="off" required>
+        </label>
+        <label>
+          <span>Credential ID (optional, base64url no padding)</span>
+          <input id="credential-id" name="credentialId" autocomplete="off" placeholder="optional">
+        </label>
+        <label class="checkbox">
+          <input id="include-client-data" type="checkbox" checked>
+          <span>Generate clientDataJSON in extension</span>
+        </label>
+        <label>
+          <span>clientDataJSON preview</span>
+          <textarea id="client-data-json" rows="5" spellcheck="false"></textarea>
+        </label>
+        <label class="checkbox">
+          <input id="show-raw-response" type="checkbox">
+          <span>Reveal raw developer protocol data</span>
+        </label>
+        <button type="submit">Send assertion request</button>
+      </form>
+    </details>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

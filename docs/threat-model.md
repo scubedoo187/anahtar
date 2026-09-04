@@ -35,7 +35,7 @@ Key-file paths may be stored in Anahtar config as canonical absolute paths. The 
 
 ## Clipboard risks
 
-Copy commands place secrets in the OS clipboard. Anahtar waits for the configured timeout and clears the clipboard only if it still contains the exact value Anahtar copied. Other applications may still read clipboard contents before the clear happens.
+Copy commands place secrets in the OS clipboard. Anahtar waits for the configured timeout and clears the clipboard only if it still contains the exact value Anahtar copied. Other applications may still read clipboard contents before the clear happens. Settings permits an explicitly warned `Never` option; when selected, Anahtar retains no in-memory ownership copy and the clipboard value remains until another app replaces it or the user clears it manually.
 
 Headless or SSH-only environments may not have a usable clipboard.
 
@@ -45,6 +45,8 @@ Headless or SSH-only environments may not have a usable clipboard.
 
 ## Safe write model
 
+New password-only vault creation writes KDBX 4.1 to an owner-only temporary file in the destination directory, reopens and verifies its version/group/entry counts, and publishes it with an atomic no-clobber hard link. It never overwrites an existing destination. The master password and confirmation exist only in the native UI/session memory and are not returned in the creation response.
+
 In-place writes create a timestamped backup before replacing the target vault. The write path uses a temporary output, reopens it for verification, replaces the target, then reopens the final target. Backups are retained after success.
 
 If a preflight failure occurs before replacement, the original vault should remain unchanged. If a failure happens during OS-level file replacement, recovery may require using the backup.
@@ -52,6 +54,20 @@ If a preflight failure occurs before replacement, the original vault should rema
 ## Backups
 
 By default, backups are stored under `anahtar-backups/` next to the vault. A config override may point backups elsewhere. Users should ensure backups are included in their normal backup strategy and not accidentally exposed.
+
+## Passkey handling
+
+Passkey credential private keys are authentication secrets. Anahtar stores `Anahtar.Passkey.PrivateKey` only as protected KDBX field material and must not return it through entry detail DTOs, FFI responses, native UI, logs, toasts, screenshots, crash reports, or browser/native-messaging payloads.
+
+Passkey assertions must validate the RP ID and parsed HTTPS origin before signing. Successful UI signing should use the persisted assertion path so `Anahtar.Passkey.SignatureCounter` is incremented and written back using the same safe write helpers as other vault mutations.
+
+Browser/native-messaging integrations must not transfer the vault master password, key-file contents, or passkey private key. Browser requests are received by `anahtar-native-host` as native-message framed non-secret WebAuthn assertion metadata and forwarded over a local app/session IPC boundary to an already-unlocked Anahtar app for explicit user approval. The IPC endpoint must be active only while unlocked, and lock/cancel paths must return structured errors without signing.
+
+The native alpha app automatically locks after five minutes of system input inactivity by default. Settings permits 1, 5, 15, or 30 minutes and an explicitly warned `Never` choice. It reads only aggregate CoreGraphics idle duration rather than monitoring key contents. Automatic lock uses the explicit lock cleanup path: pending passkey approval is cancelled, IPC/session descriptors are removed, and no assertion counter changes. Selecting `Never` removes this unattended-exposure mitigation until the user manually locks or quits Anahtar; it does not weaken the explicit lock cleanup path.
+
+The app generates a fresh 256-bit IPC session token for each unlock, writes its versioned descriptor to `~/Library/Application Support/Anahtar/passkey-session.json` with owner-only permissions, and deletes it on lock. The native host reads that descriptor locally and injects the token only into its app IPC request; the browser extension never receives it. The app rejects missing or mismatched tokens before showing approval. The loopback TCP listener is configured local-only; this prevents unauthenticated callers that cannot read the per-user descriptor, but does not establish a trustworthy same-user process identity. It accepts at most four active TCP connections, bounds an incomplete request frame to 64 KiB and 10 seconds, and allows one request per connection. At most one external approval may be active: a second request is rejected, and a native-host disconnect while approval is pending closes the sheet without signing.
+
+A production XPC boundary needs a launchd-managed broker: anonymous `NSXPCListenerEndpoint` objects may only be transferred through an existing XPC connection and cannot be serialized into the session descriptor. A broker can retain the app's endpoint, authenticate signed clients with a code-signing requirement, and forward requests without receiving vault credentials. This still cannot prove which process invoked the genuine native host; explicit approval and clear RP/origin/entry presentation remain required defenses against same-user malware.
 
 ## Public repo hygiene
 

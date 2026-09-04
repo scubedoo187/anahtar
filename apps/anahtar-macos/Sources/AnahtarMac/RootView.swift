@@ -19,8 +19,29 @@ struct RootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if model.unlocked, let idleLockStatus = model.idleLockStatus {
+                Label(idleLockStatus, systemImage: "lock.clock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.regularMaterial)
+                    .clipShape(Capsule())
+                    .padding(12)
+                    .accessibilityLabel(idleLockStatus)
+            }
+        }
         .sheet(isPresented: $model.showAuditWindow) {
             AuditResultsWindow()
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $model.showPasskeyApprovalSheet) {
+            PasskeyApprovalSheet()
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $model.showCreateVaultSheet) {
+            CreateVaultSheet()
                 .environmentObject(model)
         }
         .animation(.easeOut(duration: 0.18), value: model.toastMessage)
@@ -119,45 +140,49 @@ struct ToastView: View {
 struct UnlockView: View {
     @EnvironmentObject private var model: AppModel
     @FocusState private var passwordFocused: Bool
+    @State private var showMoreOptions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Anahtar")
                 .font(.largeTitle)
                 .fontWeight(.bold)
-            Text("Choose a KDBX vault and enter its master password for this in-memory session.")
+            Text(L10n.text("unlock.subtitle"))
                 .foregroundStyle(.secondary)
 
-            LabeledContent("Vault") {
+            LabeledContent(L10n.text("unlock.vault_file")) {
                 HStack {
-                    TextField("Vault path", text: $model.vaultPath)
-                    Button("Choose…") { model.chooseVault() }
+                    TextField(L10n.text("unlock.vault_placeholder"), text: $model.vaultPath)
+                    Button(L10n.text("unlock.choose")) { model.chooseVault() }
                 }
             }
-            LabeledContent("Key file") {
-                HStack {
-                    TextField("Optional key-file path", text: $model.keyFilePath)
-                    Button("Choose…") { model.chooseKeyFile() }
+            DisclosureGroup(L10n.text("unlock.more_options"), isExpanded: $showMoreOptions) {
+                LabeledContent(L10n.text("unlock.key_file")) {
+                    HStack {
+                        TextField(L10n.text("unlock.key_placeholder"), text: $model.keyFilePath)
+                        Button(L10n.text("unlock.choose")) { model.chooseKeyFile() }
+                    }
                 }
+                .padding(.top, 6)
             }
-            LabeledContent("Password") {
-                SecureField("Master password", text: $model.masterPassword)
+            LabeledContent(L10n.text("unlock.password")) {
+                SecureField(L10n.text("unlock.password_placeholder"), text: $model.masterPassword)
                     .focused($passwordFocused)
                     .onSubmit { model.unlockVault() }
             }
             HStack {
-                Button("Unlock") { model.unlockVault() }
+                Button(L10n.text("unlock.open")) { model.unlockVault() }
                     .keyboardShortcut(.return, modifiers: [])
-                Button("Backend Status") { model.refreshBackendStatus() }
+                Button(L10n.text("unlock.new")) { model.prepareCreateVault() }
             }
 
             if !model.recentVaults.isEmpty {
                 Divider()
                 HStack {
-                    Text("Recent vaults")
+                    Text(L10n.text("unlock.recent"))
                         .font(.headline)
                     Spacer()
-                    Button("Clear") { model.clearRecentVaults() }
+                    Button(L10n.text("unlock.clear_recent")) { model.clearRecentVaults() }
                         .buttonStyle(.borderless)
                 }
                 VStack(spacing: 0) {
@@ -168,10 +193,15 @@ struct UnlockView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(recent.displayName)
                                     .fontWeight(.semibold)
-                                Text(recent.path)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                HStack(spacing: 6) {
+                                    Text(L10n.format("unlock.saved_in", recent.locationName))
+                                    if recent.keyFilePath != nil {
+                                        Text("·")
+                                        Text(L10n.text("unlock.uses_key_file"))
+                                    }
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6)
@@ -187,6 +217,76 @@ struct UnlockView: View {
         .padding(24)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            showMoreOptions = !model.keyFilePath.isEmpty
+            requestPasswordFocus()
+        }
+        .onChange(of: model.keyFilePath) { newValue in
+            if !newValue.isEmpty { showMoreOptions = true }
+        }
+        .onChange(of: model.unlockPasswordFocusRequest) { _ in
+            requestPasswordFocus()
+        }
+    }
+
+    private func requestPasswordFocus() {
+        passwordFocused = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            passwordFocused = true
+        }
+    }
+}
+
+struct CreateVaultSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @FocusState private var passwordFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.text("create.title"))
+                .font(.title2)
+                .fontWeight(.semibold)
+            Text(L10n.text("create.subtitle"))
+                .foregroundStyle(.secondary)
+
+            LabeledContent(L10n.text("create.location")) {
+                Text(model.newVaultPath)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            LabeledContent(L10n.text("create.password")) {
+                SecureField(L10n.text("create.password_placeholder"), text: $model.newVaultPassword)
+                    .focused($passwordFocused)
+            }
+            LabeledContent(L10n.text("create.confirm")) {
+                SecureField(L10n.text("create.confirm_placeholder"), text: $model.newVaultPasswordConfirmation)
+                    .onSubmit { model.createVault() }
+            }
+
+            Text(L10n.text("create.recovery_warning"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if let error = model.newVaultError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button(L10n.text("common.cancel")) { model.cancelCreateVault() }
+                    .keyboardShortcut(.cancelAction)
+                Button(L10n.text("create.action")) { model.createVault() }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(model.newVaultPassword.isEmpty || model.newVaultPasswordConfirmation.isEmpty)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(24)
+        .frame(width: 600)
+        .interactiveDismissDisabled()
         .onAppear { passwordFocused = true }
     }
 }
@@ -197,21 +297,22 @@ struct GroupListView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Groups")
+                Text(L10n.text("folders.title"))
                     .font(.headline)
                 Spacer()
                 Button("＋") { model.addGroupPrompt() }
-                    .help("Add group")
-                Button("Rename") { model.renameSelectedGroupPrompt() }
+                    .help(L10n.text("folders.add"))
+                    .accessibilityLabel(L10n.text("folders.add"))
+                Button(L10n.text("folders.rename")) { model.renameSelectedGroupPrompt() }
                     .disabled(model.selectedGroup == nil)
-                Button("Delete") { model.deleteSelectedGroup() }
+                Button(L10n.text("folders.delete")) { model.deleteSelectedGroup() }
                     .disabled(model.selectedGroup == nil)
             }
             .buttonStyle(.borderless)
             .padding(8)
             Divider()
             List(selection: $model.selectedGroupSelection) {
-                Text("All Entries (\(model.entries.count))")
+                Text(L10n.format("folders.all_items", model.entries.count))
                     .tag(GroupSelection.allEntries)
                 ForEach(model.groups.compactMap { groupView($0) }, id: \.path) { group in
                     Text("\(group.name) (\(group.count))")
@@ -249,7 +350,7 @@ struct EntryListView: View {
         VStack(spacing: 0) {
             HStack {
                 ZStack(alignment: .trailing) {
-                    TextField("Search entries", text: $model.searchQuery)
+                    TextField(L10n.text("items.search_placeholder"), text: $model.searchQuery)
                         .textFieldStyle(.roundedBorder)
                         .focused($searchFocused)
                         .onSubmit { model.search() }
@@ -263,16 +364,19 @@ struct EntryListView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("Clear search")
+                        .help(L10n.text("items.clear_search"))
+                        .accessibilityLabel(L10n.text("items.clear_search"))
                         .padding(.trailing, 6)
                     }
                 }
-                Button("Search") { model.search() }
+                Button(L10n.text("items.search")) { model.search() }
             }
             .padding(8)
             Divider()
             HStack(spacing: 8) {
                 Button("＋") { model.prepareAddEntry() }
+                    .help(L10n.text("items.add"))
+                    .accessibilityLabel(L10n.text("items.add"))
                 Spacer()
             }
             .buttonStyle(.borderless)
@@ -359,12 +463,14 @@ struct EntryListView: View {
                 listFocused = true
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.title ?? "<untitled>")
+                    Text(entry.title ?? L10n.text("common.untitled"))
                         .fontWeight(model.selectedEntryID == entry.id ? .semibold : .regular)
-                    Text("\(entry.group_path) · \(entry.username ?? "") · \(entry.url ?? "")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if !entrySubtitle(entry).isEmpty {
+                        Text(entrySubtitle(entry))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -375,6 +481,15 @@ struct EntryListView: View {
             .buttonStyle(.plain)
             Divider()
         }
+    }
+
+    private func entrySubtitle(_ entry: EntrySummary) -> String {
+        [entry.username, entry.url]
+            .compactMap { value in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
+            .joined(separator: " · ")
     }
 
     private func entryBackground(_ entry: EntrySummary) -> Color {
@@ -390,57 +505,57 @@ struct EntryListView: View {
 
 struct AddEntrySheet: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Entry")
+            Text(L10n.text("items.new_title"))
                 .font(.title2)
                 .fontWeight(.semibold)
-            TextField("Group path", text: $model.newEntryGroup)
-            TextField("Title", text: $model.newEntryTitle)
-            TextField("Username", text: $model.newEntryUsername)
-            SecureField("Password", text: $model.newEntryPassword)
-            TextField("URL", text: $model.newEntryURL)
-            TextField("Notes", text: $model.newEntryNotes)
+            TextField(L10n.text("items.folder"), text: $model.newEntryGroup)
+            TextField(L10n.text("items.title"), text: $model.newEntryTitle)
+            TextField(L10n.text("items.username"), text: $model.newEntryUsername)
+            SecureField(L10n.text("items.password"), text: $model.newEntryPassword)
+            TextField(L10n.text("items.website"), text: $model.newEntryURL)
+            TextField(L10n.text("items.notes"), text: $model.newEntryNotes)
             HStack {
-                Button("Save") { model.saveNewEntry() }
+                Button(L10n.text("common.save")) { model.saveNewEntry() }
                     .keyboardShortcut(.return, modifiers: [])
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("common.cancel")) { model.cancelAddEntry() }
             }
         }
         .textFieldStyle(.roundedBorder)
         .padding(20)
         .frame(width: 460)
+        .interactiveDismissDisabled()
     }
 }
 
 struct EditEntrySheet: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Edit Entry")
+            Text(L10n.text("items.edit_title"))
                 .font(.title2)
                 .fontWeight(.semibold)
-            Text("Leave password blank to keep the current password.")
+            Text(L10n.text("items.keep_password"))
                 .foregroundStyle(.secondary)
-            TextField("Group path", text: $model.editEntryGroup)
-            TextField("Title", text: $model.editEntryTitle)
-            TextField("Username", text: $model.editEntryUsername)
-            SecureField("Password", text: $model.editEntryPassword)
-            TextField("URL", text: $model.editEntryURL)
-            TextField("Notes", text: $model.editEntryNotes)
+            TextField(L10n.text("items.folder"), text: $model.editEntryGroup)
+            TextField(L10n.text("items.title"), text: $model.editEntryTitle)
+            TextField(L10n.text("items.username"), text: $model.editEntryUsername)
+            SecureField(L10n.text("items.password"), text: $model.editEntryPassword)
+            TextField(L10n.text("items.website"), text: $model.editEntryURL)
+            TextField(L10n.text("items.notes"), text: $model.editEntryNotes)
             HStack {
-                Button("Save") { model.saveEditedEntry() }
+                Button(L10n.text("common.save")) { model.saveEditedEntry() }
                     .keyboardShortcut(.return, modifiers: [])
-                Button("Cancel") { dismiss() }
+                Button(L10n.text("common.cancel")) { model.cancelEditEntry() }
             }
         }
         .textFieldStyle(.roundedBorder)
         .padding(20)
         .frame(width: 460)
+        .interactiveDismissDisabled()
     }
 }
 
@@ -453,14 +568,14 @@ struct AuditResultsWindow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Audit Results")
+                    Text(L10n.text("security.title"))
                         .font(.title2)
                         .fontWeight(.semibold)
-                    Text("Vault-level findings for this unlocked vault.")
+                    Text(L10n.text("security.subtitle"))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Close") { dismiss() }
+                Button(L10n.text("common.close")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             .padding(16)
@@ -471,7 +586,7 @@ struct AuditResultsWindow: View {
                     Image(systemName: "checkmark.shield")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("No audit findings.")
+                    Text(L10n.text("security.none"))
                         .font(.headline)
                 }
                 .padding(20)
@@ -482,7 +597,7 @@ struct AuditResultsWindow: View {
                         ForEach(model.auditFindings) { finding in
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    Text(finding.kind)
+                                    Text(finding.userFacingKind)
                                         .font(.caption)
                                         .fontWeight(.bold)
                                         .textCase(.uppercase)
@@ -492,9 +607,9 @@ struct AuditResultsWindow: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                Text(finding.title ?? finding.entry_id)
+                                Text(finding.title ?? L10n.text("common.untitled"))
                                     .fontWeight(.semibold)
-                                Text(finding.message)
+                                Text(finding.userFacingMessage)
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
@@ -508,6 +623,58 @@ struct AuditResultsWindow: View {
     }
 }
 
+
+struct PasskeyApprovalSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let passkey = model.selectedPasskeyForSign {
+                HStack {
+                    Text(L10n.text("browser_signin.approval_title"))
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Button(L10n.text("common.cancel")) {
+                        model.cancelPasskeyAssertion()
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+                Text(L10n.text("browser_signin.approval_message"))
+                    .foregroundStyle(.secondary)
+                LabeledContent(L10n.text("browser_signin.account")) {
+                    Text(passkey.user_name)
+                }
+                LabeledContent(L10n.text("browser_signin.website")) {
+                    Text(model.passkeyOrigin.isEmpty ? passkey.rp_id : model.passkeyOrigin)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Spacer()
+                    Button(L10n.text("browser_signin.approve")) {
+                        model.confirmPasskeyAssertion()
+                    }
+                    .keyboardShortcut(.return, modifiers: [])
+                }
+                .padding(.top, 8)
+            } else {
+                Text(L10n.text("browser_signin.no_account"))
+                HStack {
+                    Spacer()
+                    Button(L10n.text("common.close")) {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+            }
+            Spacer()
+        }
+        .padding(16)
+        .frame(minWidth: 420, minHeight: 240)
+    }
+}
 
 struct DetailAttributeRow<Actions: View>: View {
     let label: String
@@ -580,70 +747,115 @@ struct EntryDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let detail = model.selectedDetail {
                 HStack {
-                    Text(detail.title ?? "<untitled>")
+                    Text(detail.title ?? L10n.text("common.untitled"))
                         .font(.title2)
                         .fontWeight(.semibold)
                     Spacer()
                     Button("✎") { model.prepareEditEntry() }
                         .buttonStyle(.borderless)
-                        .help("Edit entry")
+                        .help(L10n.text("detail.edit"))
+                        .accessibilityLabel(L10n.text("detail.edit"))
                     Button("⌫") { model.deleteSelectedEntry() }
                         .buttonStyle(.borderless)
-                        .help("Move entry to Trash")
+                        .help(L10n.text("detail.trash"))
+                        .accessibilityLabel(L10n.text("detail.trash"))
                 }
-                copyableDetailRow("ID", detail.id) { copyToClipboard(detail.id, label: "ID") }
-                copyableDetailRow("Group", detail.group_path) { copyToClipboard(detail.group_path, label: "group") }
-                copyableDetailRow("Username", detail.username ?? "") {
+                copyableDetailRow(L10n.text("detail.folder"), displayFolder(detail.group_path)) {
+                    copyToClipboard(displayFolder(detail.group_path), label: L10n.text("copy.folder"))
+                }
+                copyableDetailRow(L10n.text("detail.username"), detail.username ?? "") {
                     model.copyUsername()
                 } actions: {
-                    inlineAction("⧉", "Copy username") { model.copyUsername() }
+                    inlineAction("⧉", L10n.text("detail.copy_username")) { model.copyUsername() }
                         .disabled((detail.username ?? "").isEmpty)
                 }
-                copyableDetailRow("Password", model.detailRevealed ? (detail.password ?? "") : "<hidden>") {
+                copyableDetailRow(
+                    L10n.text("detail.password"),
+                    model.detailRevealed ? (detail.password ?? "") : L10n.text("detail.hidden")
+                ) {
                     model.copyPassword()
                 } actions: {
-                    inlineAction("⧉", "Copy password") { model.copyPassword() }
-                    inlineAction(model.detailRevealed ? "🙈" : "👁", model.detailRevealed ? "Hide password" : "Reveal password") {
+                    inlineAction("⧉", L10n.text("detail.copy_password")) { model.copyPassword() }
+                    inlineAction(
+                        model.detailRevealed ? "🙈" : "👁",
+                        model.detailRevealed ? L10n.text("detail.hide_password") : L10n.text("detail.show_password")
+                    ) {
                         model.toggleRevealPassword()
                     }
                 }
-                copyableDetailRow("URL", detail.url ?? "") {
+                copyableDetailRow(L10n.text("detail.website"), detail.url ?? "") {
                     model.copyURL()
                 } actions: {
-                    inlineAction("⧉", "Copy URL") { model.copyURL() }
+                    inlineAction("⧉", L10n.text("detail.copy_website")) { model.copyURL() }
                         .disabled((detail.url ?? "").isEmpty)
                 }
-                copyableDetailRow("TOTP", detail.has_totp ? "one-time code available" : "No TOTP code available") {
+                copyableDetailRow(
+                    L10n.text("detail.verification_code"),
+                    detail.has_totp ? L10n.text("detail.code_available") : L10n.text("detail.no_code")
+                ) {
                     model.copyTotp()
                 } actions: {
-                    inlineAction("⧉", "Copy TOTP") { model.copyTotp() }
+                    inlineAction("⧉", L10n.text("detail.copy_code")) { model.copyTotp() }
                         .disabled(!detail.has_totp)
                 }
-                copyableDetailRow("Notes", detail.notes ?? "") { copyToClipboard(detail.notes ?? "", label: "notes") }
+                copyableDetailRow(L10n.text("detail.notes"), detail.notes ?? "") {
+                    copyToClipboard(detail.notes ?? "", label: L10n.text("copy.notes"))
+                }
                 if !detail.custom_fields.isEmpty {
                     Divider()
-                    Text("Custom fields")
+                    Text(L10n.text("detail.additional_fields"))
                         .font(.headline)
                     ForEach(detail.custom_fields) { field in
                         copyableDetailRow(field.key, field.value) { copyToClipboard(field.value, label: field.key) }
                     }
+                }
+
+                let passkeys = model.selectedEntryPasskeys
+                if !passkeys.isEmpty {
+                    Divider()
+                    Text(L10n.text("browser_signin.title"))
+                        .font(.headline)
+                    Label(L10n.text("common.coming_soon"), systemImage: "clock")
+                        .fontWeight(.semibold)
+                    Text(L10n.text("browser_signin.coming_soon"))
+                        .foregroundStyle(.secondary)
+#if DEBUG || ANAHTAR_BROWSER_SIGNIN_PREVIEW
+                    DisclosureGroup(L10n.text("browser_signin.developer_preview")) {
+                        ForEach(passkeys) { passkey in
+                            VStack(alignment: .leading, spacing: 8) {
+                                detailRow(L10n.text("browser_signin.website"), passkey.rp_id)
+                                detailRow(L10n.text("browser_signin.account"), passkey.user_name)
+                                Button(L10n.text("browser_signin.approve")) {
+                                    model.preparePasskeyAssertion(for: passkey)
+                                }
+                                .disabled(!passkey.supported)
+                            }
+                            .padding(.vertical, 6)
+                        }
+                    }
+#endif
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Image(systemName: "key")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                    Text("Select an entry")
+                    Text(L10n.text("items.select_title"))
                         .font(.title2)
                         .fontWeight(.semibold)
-                    Text("Unlock a vault and select an entry to view safe details.")
+                    Text(L10n.text("items.select_subtitle"))
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer()
         }
         .padding(16)
-        .navigationTitle("Detail")
+        .navigationTitle(L10n.text("detail.title"))
+    }
+
+    private func displayFolder(_ path: String) -> String {
+        let displayed = path.replacingOccurrences(of: "^Root/?", with: "", options: .regularExpression)
+        return displayed.isEmpty ? "/" : displayed
     }
 
     private func copyableDetailRow(_ label: String, _ value: String, copy: @escaping () -> Void) -> some View {

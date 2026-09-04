@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en" data-language="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Anahtar — Early Test Version</title>
+  <style>
+    :root {
+      --bg: #f3efe5;
+      --surface: #fffdf7;
+      --surface-2: #e8e1d2;
+      --border: #cfc4ae;
+      --text: #1e2928;
+      --text-dim: #5e6a67;
+      --accent: #0b615d;
+      --accent-2: #9b6425;
+      --danger: #9d342e;
+      --shadow: rgba(37, 45, 43, 0.13);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15201f;
+        --surface: #1c2927;
+        --surface-2: #263633;
+        --border: #40534f;
+        --text: #f4f0e5;
+        --text-dim: #bdc8c4;
+        --accent: #75c9bc;
+        --accent-2: #e2af6d;
+        --danger: #ff9a90;
+        --shadow: rgba(0, 0, 0, 0.3);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Avenir Next", Avenir, "Noto Sans KR", sans-serif;
+      line-height: 1.62;
+    }
+    button { font: inherit; }
+    .shell { width: min(1040px, calc(100% - 32px)); margin: 0 auto; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    nav {
+      min-height: 62px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand { font-weight: 750; letter-spacing: .02em; }
+    .language {
+      display: inline-flex;
+      padding: 3px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+    }
+    .language button {
+      border: 0;
+      border-radius: 999px;
+      min-height: 44px;
+      padding: 8px 14px;
+      color: var(--text-dim);
+      background: transparent;
+      cursor: pointer;
+    }
+    .language button[aria-pressed="true"] { color: var(--surface); background: var(--accent); }
+    main { padding: 74px 0 64px; }
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(260px, .6fr);
+      gap: 42px;
+      align-items: center;
+      padding-bottom: 68px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 18px;
+      color: var(--danger);
+      font-size: .82rem;
+      font-weight: 800;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+    h1, h2, h3 { line-height: 1.16; }
+    h1 { margin: 0; max-width: 760px; font-family: Georgia, "Noto Serif KR", serif; font-size: clamp(2.8rem, 7vw, 5.8rem); font-weight: 600; letter-spacing: -.045em; }
+    .lede { max-width: 660px; margin: 24px 0 0; color: var(--text-dim); font-size: clamp(1.08rem, 2vw, 1.3rem); }
+    .build-note { margin-top: 18px; color: var(--text-dim); font-size: .92rem; }
+    .key-mark {
+      width: min(100%, 270px);
+      aspect-ratio: 1;
+      margin-inline: auto;
+      border: 1px solid var(--border);
+      border-radius: 42% 58% 52% 48%;
+      background: var(--surface);
+      box-shadow: 0 22px 60px var(--shadow);
+      display: grid;
+      place-items: center;
+    }
+    .key-mark svg { width: 58%; color: var(--accent); }
+    section { margin-top: 28px; }
+    .section-head { max-width: 680px; margin-bottom: 22px; }
+    .section-head h2 { margin: 0 0 9px; font-family: Georgia, "Noto Serif KR", serif; font-size: clamp(1.8rem, 4vw, 2.8rem); }
+    .section-head p { margin: 0; color: var(--text-dim); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .card {
+      min-width: 0;
+      padding: 24px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--surface);
+      box-shadow: 0 8px 24px var(--shadow);
+    }
+    .card .number { color: var(--accent-2); font-size: .78rem; font-weight: 800; letter-spacing: .1em; }
+    .card h3 { margin: 10px 0 8px; font-size: 1.18rem; }
+    .card p { margin: 0; color: var(--text-dim); }
+    .warning {
+      margin: 56px 0;
+      padding: 26px;
+      border-left: 5px solid var(--danger);
+      background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+    }
+    .warning h2 { margin: 0 0 8px; color: var(--danger); font-size: 1.35rem; }
+    .warning p { margin: 0; }
+    .steps { counter-reset: step; display: grid; gap: 12px; padding: 0; list-style: none; }
+    .steps li {
+      position: relative;
+      min-height: 58px;
+      padding: 16px 18px 16px 66px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      overflow-wrap: break-word;
+    }
+    .steps li::before {
+      counter-increment: step;
+      content: counter(step);
+      position: absolute;
+      left: 18px;
+      top: 13px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--surface);
+      background: var(--accent);
+      font-weight: 800;
+    }
+    .soon { border-color: var(--accent-2); background: var(--surface-2); }
+    .soon strong { color: var(--accent-2); }
+    footer { margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--border); color: var(--text-dim); font-size: .92rem; }
+    [data-lang] { display: none; }
+    html[data-language="en"] [data-lang="en"], html[data-language="ko"] [data-lang="ko"] { display: block; }
+    @media (max-width: 720px) {
+      main { padding-top: 48px; }
+      .hero { grid-template-columns: 1fr; gap: 28px; }
+      .key-mark { width: 190px; }
+      .grid { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+<header>
+  <nav class="shell" aria-label="Page controls">
+    <div class="brand">ANAHTAR</div>
+    <div class="language" aria-label="Language">
+      <button type="button" data-set-language="en" aria-pressed="true">English</button>
+      <button type="button" data-set-language="ko" aria-pressed="false">한국어</button>
+    </div>
+  </nav>
+</header>
+<main class="shell">
+  <div data-lang="en">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Early test version</div>
+        <h1>Your keys, kept close.</h1>
+        <p class="lede">Anahtar is a Mac app that keeps saved accounts and passwords together in one protected password file. Anahtar calls this file a “vault.” This early version is for a small group of testers.</p>
+        <p class="build-note"><strong>Version:</strong> __VERSION__ · Mac with __ARCH_EN__ · macOS 13 or later · not yet reviewed by an independent security specialist</p>
+      </div>
+      <div class="key-mark" aria-hidden="true">
+        <svg viewBox="0 0 120 120" fill="none"><circle cx="43" cy="45" r="25" stroke="currentColor" stroke-width="10"/><path d="M59 61L101 103M84 86L96 74M94 96L106 84" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>What you can try</h2><p>This test version focuses on everyday password basics.</p></div>
+      <div class="grid">
+        <article class="card"><div class="number">01</div><h3>Create or open a vault</h3><p>Create a new vault containing only made-up test information. If you already use KeePass, duplicate that password file in Finder and open only the duplicate. Changes are saved to the file you choose.</p></article>
+        <article class="card"><div class="number">02</div><h3>Manage saved items</h3><p>Browse folders, search accounts, and add or edit usernames, passwords, websites, and notes.</p></article>
+        <article class="card"><div class="number">03</div><h3>Copy with less exposure</h3><p>When you copy a password or login code, Anahtar can clear that copied value after a short time. Other apps may still read it before then.</p></article>
+        <article class="card"><div class="number">04</div><h3>Lock automatically</h3><p>Anahtar locks after five minutes of inactivity by default. You can change this in Settings.</p></article>
+      </div>
+    </section>
+
+    <aside class="warning"><h2>Test copies only</h2><p>macOS cannot yet confirm who made this copy of Anahtar, and an outside security specialist has not reviewed it. Use it only if it came directly from someone you trust. Never use the only copy of an important password file. Save another copy somewhere safe first.</p></aside>
+
+    <section>
+      <div class="section-head"><h2>Start safely</h2><p>The guide, file list, and app are in the same downloaded folder. You may copy the app elsewhere after checking them.</p></div>
+      <ol class="steps">
+        <li>Open <a href="TESTING-GUIDE.md"><strong>TESTING-GUIDE.md</strong></a> and review the safety notes.</li>
+        <li>Ask the sender for this copy's long verification code. Open <strong>artifact-files.sha256.sha256</strong> with TextEdit and compare its first long code. The included <strong>artifact-files.sha256</strong> file is the list used to check every file. Ask the sender to guide you if this is unfamiliar, and stop if the codes differ.</li>
+        <li>Copy <strong>Anahtar.app</strong> to a temporary folder or Applications and try opening it normally. If macOS blocks it, continue only if you trust the sender: open <strong>System Settings → Privacy &amp; Security</strong>, find the Anahtar message, choose <strong>Open Anyway</strong>, then confirm <strong>Open</strong>.</li>
+        <li>Create a new vault using only made-up test information. To test an existing password file, duplicate it in Finder first and choose only the duplicate. Lock Anahtar when you finish.</li>
+      </ol>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>Send safe feedback</h2><p>Choose <strong>File → Copy Support Information</strong> in Anahtar. This copies basic details such as the app version and whether the vault was open; it does not copy your saved accounts, passwords, or file location. Review the text, then send it to the person who shared this version along with what you expected and what happened. Never send a vault, a password, any file used to unlock it, or a private screenshot.</p></div>
+    </section>
+
+    <section class="card soon"><strong>Coming Soon</strong><h2>Browser sign-in</h2><p>Filling passwords or signing in without a password from a web browser is not available in this version.</p></section>
+  </div>
+
+  <div data-lang="ko">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">초기 테스트 버전</div>
+        <h1>나만의 키를 가까이에.</h1>
+        <p class="lede">Anahtar는 저장된 계정과 암호를 보호된 하나의 비밀번호 파일에 모아 두는 Mac 앱입니다. Anahtar에서는 이 파일을 ‘보관함’이라고 부릅니다. 이 초기 버전은 소수의 사용자가 시험하기 위한 것입니다.</p>
+        <p class="build-note"><strong>버전:</strong> __VERSION__ · __ARCH_KO__이 탑재된 Mac · macOS 13 이상 · 외부 보안 전문가 검토 전</p>
+      </div>
+      <div class="key-mark" aria-hidden="true">
+        <svg viewBox="0 0 120 120" fill="none"><circle cx="43" cy="45" r="25" stroke="currentColor" stroke-width="10"/><path d="M59 61L101 103M84 86L96 74M94 96L106 84" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>사용해 볼 수 있는 기능</h2><p>이 테스트 버전은 일상적인 비밀번호 관리 기능에 집중합니다.</p></div>
+      <div class="grid">
+        <article class="card"><div class="number">01</div><h3>보관함 만들기와 열기</h3><p>가짜 정보만 넣을 새 테스트 보관함을 만들 수 있습니다. KeePass를 이미 사용한다면 Finder에서 비밀번호 파일을 복제하고 복제본만 여세요. 변경 내용은 선택한 파일에 저장됩니다.</p></article>
+        <article class="card"><div class="number">02</div><h3>저장 항목 관리</h3><p>폴더를 둘러보고 계정을 검색하며, 사용자 이름·암호·웹사이트·메모를 추가하거나 편집할 수 있습니다.</p></article>
+        <article class="card"><div class="number">03</div><h3>노출을 줄여 복사</h3><p>암호나 로그인 코드를 복사하면 잠시 후 Anahtar가 복사된 값을 지울 수 있습니다. 그전에는 다른 앱이 읽을 수 있습니다.</p></article>
+        <article class="card"><div class="number">04</div><h3>자동 잠금</h3><p>기본적으로 5분 동안 사용하지 않으면 Anahtar가 잠깁니다. 설정에서 시간을 바꿀 수 있습니다.</p></article>
+      </div>
+    </section>
+
+    <aside class="warning"><h2>테스트용 복사본만 사용하세요</h2><p>아직 macOS가 이 Anahtar 사본을 누가 만들었는지 확인할 수 없고, 외부 보안 전문가의 검토도 거치지 않았습니다. 신뢰하는 사람에게 직접 받은 경우에만 사용하세요. 중요한 비밀번호 파일의 유일한 사본은 절대 사용하지 말고, 먼저 다른 안전한 곳에 복사해 두세요.</p></aside>
+
+    <section>
+      <div class="section-head"><h2>안전하게 시작하기</h2><p>안내서, 파일 목록, 앱은 다운로드한 같은 폴더에 있습니다. 확인이 끝나면 앱만 다른 곳으로 복사해도 됩니다.</p></div>
+      <ol class="steps">
+        <li><a href="TESTING-GUIDE.md"><strong>TESTING-GUIDE.md</strong></a>를 열어 안전 안내를 확인하세요.</li>
+        <li>전달한 사람에게 이 사본의 긴 확인 코드를 별도로 받으세요. <strong>artifact-files.sha256.sha256</strong>을 텍스트 편집기로 열고 첫 번째 긴 코드를 비교하세요. 함께 제공된 <strong>artifact-files.sha256</strong>은 모든 파일을 확인할 때 사용하는 목록입니다. 익숙하지 않다면 전달한 사람에게 도움을 요청하고, 코드가 다르면 사용을 중단하세요.</li>
+        <li><strong>Anahtar.app</strong>을 임시 폴더나 응용 프로그램 폴더에 복사한 뒤 평소처럼 여세요. macOS가 차단하면 전달한 사람을 신뢰하는 경우에만 <strong>시스템 설정 → 개인정보 보호 및 보안</strong>에서 Anahtar 안내를 찾아 <strong>확인 없이 열기</strong>를 선택한 뒤 <strong>열기</strong>를 확인하세요.</li>
+        <li>가짜 정보만 넣을 새 테스트 보관함을 만드세요. 기존 비밀번호 파일을 시험하려면 Finder에서 먼저 복제하고 복제본만 선택하세요. 테스트가 끝나면 Anahtar를 잠그세요.</li>
+      </ol>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>안전하게 의견 보내기</h2><p>Anahtar에서 <strong>파일 → 지원 정보 복사</strong>를 선택하세요. 앱 버전과 보관함이 열려 있었는지 같은 기본 정보만 복사되며, 저장된 계정·암호·파일 위치는 포함되지 않습니다. 내용을 직접 확인한 뒤 이 버전을 전달한 사람에게 기대한 결과와 실제 결과를 함께 보내세요. 보관함·암호·보관함을 여는 데 사용하는 파일·개인 정보가 보이는 화면은 보내지 마세요.</p></div>
+    </section>
+
+    <section class="card soon"><strong>곧 제공 예정</strong><h2>브라우저 로그인</h2><p>웹 브라우저에서 비밀번호를 자동으로 채우거나 비밀번호 없이 로그인하는 기능은 이 버전에서 사용할 수 없습니다.</p></section>
+  </div>
+
+  <footer>
+    <span data-lang="en">Anahtar Early Test Version · Keep a separate backup.</span>
+    <span data-lang="ko">Anahtar 초기 테스트 버전 · 별도의 복사본을 안전하게 보관하세요.</span>
+  </footer>
+</main>
+<script>
+  (() => {
+    const supported = new Set(["en", "ko"]);
+    const labels = {
+      en: { title: "Anahtar — Early Test Version", controls: "Page controls", language: "Language" },
+      ko: { title: "Anahtar — 초기 테스트 버전", controls: "페이지 설정", language: "언어" }
+    };
+    let stored = null;
+    try { stored = localStorage.getItem("anahtar-intro-language"); } catch (_) {}
+    const preferred = navigator.language && navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en";
+    const setLanguage = (language) => {
+      const selected = supported.has(language) ? language : "en";
+      document.documentElement.dataset.language = selected;
+      document.documentElement.lang = selected;
+      document.title = labels[selected].title;
+      document.querySelector("nav").setAttribute("aria-label", labels[selected].controls);
+      document.querySelector(".language").setAttribute("aria-label", labels[selected].language);
+      document.querySelectorAll("[data-set-language]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.setLanguage === selected));
+      });
+      try { localStorage.setItem("anahtar-intro-language", selected); } catch (_) {}
+    };
+    document.querySelectorAll("[data-set-language]").forEach((button) => {
+      button.addEventListener("click", () => setLanguage(button.dataset.setLanguage));
+    });
+    setLanguage(stored || preferred);
+  })();
+</script>
+</body>
+</html>

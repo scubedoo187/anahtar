@@ -5,18 +5,27 @@ struct AnahtarCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Vault…") { model.chooseVault() }
+            Button(L10n.text("menu.new_vault")) { model.prepareCreateVault() }
+                .keyboardShortcut("n", modifiers: [.command])
+                .disabled(model.unlocked)
+            Button(L10n.text("menu.open_vault")) { model.chooseVault() }
                 .keyboardShortcut("o", modifiers: [.command])
-            Button("Lock Vault") { model.lockVault() }
+                .disabled(model.unlocked)
+            Button(L10n.text("menu.lock")) { model.lockVault() }
                 .keyboardShortcut("l", modifiers: [.command])
-            Button("Refresh") { model.refresh() }
+                .disabled(!model.unlocked)
+            Button(L10n.text("menu.refresh")) { model.refresh() }
                 .keyboardShortcut("r", modifiers: [.command])
-            Button("Run Audit") { model.runAudit() }
+                .disabled(!model.unlocked)
+            Button(L10n.text("menu.security_check")) { model.runAudit() }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(!model.unlocked)
+            Divider()
+            Button(L10n.text("menu.copy_support")) { model.copyDiagnostics() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
         }
         CommandGroup(after: .textEditing) {
-            Button("Focus Search") { model.focusSearch() }
+            Button(L10n.text("menu.focus_search")) { model.focusSearch() }
                 .keyboardShortcut("f", modifiers: [.command])
         }
         SidebarCommands()

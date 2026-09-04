@@ -28,7 +28,9 @@ The GUI should not reimplement KDBX traversal, selector matching, backup policy,
 
 Use `AnahtarService`:
 
+- `create_vault(path, password)` -> safe empty `VaultSnapshot`; creates a verified password-only KDBX 4.1 file and never overwrites
 - `inspect(path)` -> `VaultInfo`
+- `unlock_snapshot(path, credentials)` -> `VaultSnapshot { entries, groups, passkeys }` (preferred initial GUI load; one KDBX open/KDF)
 - `list(path, credentials)` -> `Vec<EntrySummary>`
 - `search(path, credentials, query)` -> `Vec<EntrySummary>`
 - `show(path, credentials, selector, reveal_password)` -> `EntryDetail`
@@ -41,6 +43,7 @@ Secret display rules:
 - Entry summaries never include passwords.
 - `EntryDetail.password` is populated only when `reveal_password = true`.
 - Protected custom fields stay masked unless `reveal_password = true`.
+- `Anahtar.Passkey.PrivateKey` is never returned in entry detail custom fields, even when `reveal_password = true`.
 - Audit findings must never include secret values.
 
 ## Selector contract
@@ -75,6 +78,8 @@ Supported methods:
 - `rename_group(...)`
 - `delete_group(...)`
 - `move_entry(...)`
+- `create_passkey(...)`
+- `assert_passkey_persisted(...)` for UI signing so the passkey signature counter is safely written back.
 
 Write reports return:
 
@@ -122,7 +127,7 @@ Do not display master passwords, entry passwords, or raw protected field values 
 
 ## Long-running operations
 
-Opening and writing KDBX files can be slow depending on KDF settings and vault size. GUI commands should run off the UI thread and show progress/disabled controls where appropriate.
+Opening and writing KDBX files can be slow depending on KDF settings and vault size. Initial GUI loading must use `unlock_snapshot` rather than independently calling list/groups/passkeys, which would repeat the KDF three times. One KDF remains intentionally expensive and must not be weakened for UI speed. GUI commands should run off the UI thread and show progress/disabled controls where appropriate.
 
 ## What GUI must not do
 

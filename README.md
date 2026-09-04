@@ -1,6 +1,6 @@
 # Anahtar
 
-Anahtar is a personal KeePass/KDBX-compatible password manager. The current productized surface is a Rust CLI; the next major phase is a macOS-first desktop GUI alpha built on the same core/app crates.
+Anahtar is a native macOS password manager that stores data in KeePass-compatible vault files. The current build is an unsigned closed alpha for controlled testing; it is not ready for public distribution or a user's only copy of important passwords. A Rust command-line app remains available for development and advanced workflows.
 
 ## Current status
 
@@ -22,13 +22,17 @@ Completed:
   - GUI API contract
   - stronger CI/product smoke checks
 
-Upcoming:
+Current macOS alpha:
 
-- Phase 6: macOS-first GUI alpha
+- Create and open password vaults.
+- Manage saved items and folders.
+- Copy passwords and verification codes with configurable clipboard clearing.
+- Automatically lock after inactivity.
+- English and Korean user-facing text.
 
 Current limitations:
 
-- No browser extension.
+- Browser sign-in is **Coming Soon** in normal builds. An explicit developer-preview build exists for test accounts only.
 - No mobile app.
 - No sync engine.
 - No background unlock daemon.
@@ -95,6 +99,22 @@ rm -rf "$tmp"
 ```
 
 Dependency security tools such as `cargo audit`/`cargo deny` are deferred to a later security-hardening pass so policy tuning does not block product work.
+
+## Unsigned macOS closed alpha
+
+Run every non-interactive gate and build the local app:
+
+```bash
+scripts/alpha-preflight.sh
+```
+
+Produce a labeled app directory with per-file checksums and an artifact-manifest checksum:
+
+```bash
+scripts/build-alpha.sh
+```
+
+The output under `dist/` is unsigned/not notarized and not suitable for public distribution. Follow `docs/closed-alpha-tester-guide.md`; diagnostics schema is documented in `docs/privacy-safe-diagnostics.md`.
 
 ## Generate synthetic Phase 3 test vault
 

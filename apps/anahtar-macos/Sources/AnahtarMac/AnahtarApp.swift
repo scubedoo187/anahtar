@@ -14,5 +14,10 @@ struct AnahtarApp: App {
         .commands {
             AnahtarCommands(model: model)
         }
+
+        Settings {
+            AnahtarSettingsView()
+                .environmentObject(model)
+        }
     }
 }

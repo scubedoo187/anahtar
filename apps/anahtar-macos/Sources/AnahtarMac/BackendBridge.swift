@@ -3,8 +3,14 @@ import Foundation
 @_silgen_name("anahtar_backend_status_json")
 private func anahtar_backend_status_json() -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("anahtar_create_vault_json")
+private func anahtar_create_vault_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("anahtar_unlock_vault_json")
 private func anahtar_unlock_vault_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("anahtar_unlock_snapshot_json")
+private func anahtar_unlock_snapshot_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("anahtar_search_entries_json")
 private func anahtar_search_entries_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
@@ -17,6 +23,15 @@ private func anahtar_totp_code_json(_ request: UnsafePointer<CChar>) -> UnsafeMu
 
 @_silgen_name("anahtar_list_groups_json")
 private func anahtar_list_groups_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("anahtar_list_passkeys_json")
+private func anahtar_list_passkeys_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("anahtar_assert_passkey_json")
+private func anahtar_assert_passkey_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("anahtar_create_passkey_json")
+private func anahtar_create_passkey_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
 
 @_silgen_name("anahtar_audit_vault_json")
@@ -56,6 +71,17 @@ struct VaultRequest: Codable {
     let path: String
     let password: String
     let key_file: String?
+}
+
+struct CreateVaultRequest: Codable {
+    let path: String
+    let password: String
+}
+
+struct VaultSnapshot: Decodable {
+    let entries: [EntrySummary]
+    let groups: [GroupSummary]
+    let passkeys: [PasskeyMetadata]
 }
 
 struct SearchRequest: Codable {
@@ -157,6 +183,66 @@ struct MoveEntryFfiRequest: Codable {
     let no_backup: Bool
 }
 
+struct PasskeyMetadata: Decodable, Identifiable {
+    var id: String { entry_id }
+    let entry_id: String
+    let title: String?
+    let group_path: String
+    let schema_version: Int
+    let supported: Bool
+    let rp_id: String
+    let user_name: String
+    let user_display_name: String?
+    let user_handle: String
+    let credential_id: String
+    let algorithm: Int
+    let signature_counter: Int
+    let discoverable: Bool
+    let validation_error: String?
+}
+
+struct PasskeyCreateInput: Codable {
+    let group_path: String
+    let title: String
+    let rp_id: String
+    let user_name: String
+    let user_display_name: String?
+    let user_handle: String?
+    let credential_id: String?
+    let discoverable: Bool
+}
+
+struct PasskeyCreateFfiRequest: Codable {
+    let path: String
+    let password: String
+    let key_file: String?
+    let passkey: PasskeyCreateInput
+    let backup_dir: String?
+    let no_backup: Bool
+}
+
+struct PasskeyAssertionFfiRequest: Codable {
+    let path: String
+    let password: String
+    let key_file: String?
+    let rp_id: String
+    let origin: String
+    let challenge: String
+    let credential_id: String?
+    let client_data_json: String?
+    let backup_dir: String?
+    let no_backup: Bool
+}
+
+struct PasskeyAssertionResponse: Decodable {
+    let credential_id: String
+    let authenticator_data: String
+    let client_data_json: String
+    let signature: String
+    let user_handle: String?
+    let signature_counter: Int
+}
+
 struct EntrySummary: Decodable, Identifiable, Hashable {
     let id: String
     let group_path: String
@@ -238,14 +324,21 @@ enum BackendBridgeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .nullResponse:
-            return "The Rust backend returned no response."
+            return L10n.text("error.no_response")
         case .backend(let error):
-            if error.kind == "unlock_failed" {
-                return "We couldn't unlock this vault. Check the password, key file, and selected vault."
+            switch error.kind {
+            case "unlock_failed": return L10n.text("error.unlock")
+            case "create_failed": return L10n.text("error.create")
+            case "read_failed": return L10n.text("error.read")
+            case "write_failed": return L10n.text("error.write")
+            case "group_failed": return L10n.text("error.group")
+            case "totp_failed": return L10n.text("error.code")
+            case "audit_failed": return L10n.text("error.security_check")
+            case "assertion_failed": return L10n.text("error.browser_signin")
+            default: return L10n.text("error.no_response")
             }
-            return error.message
         case .missingData:
-            return "The Rust backend response was incomplete."
+            return L10n.text("error.incomplete_response")
         }
     }
 }
@@ -258,8 +351,16 @@ final class BackendBridge {
         try decodeResponse(anahtar_backend_status_json())
     }
 
+    func createVault(_ request: CreateVaultRequest) throws -> VaultSnapshot {
+        try call(request, anahtar_create_vault_json)
+    }
+
     func unlockVault(_ request: VaultRequest) throws -> [EntrySummary] {
         try call(request, anahtar_unlock_vault_json)
+    }
+
+    func unlockSnapshot(_ request: VaultRequest) throws -> VaultSnapshot {
+        try call(request, anahtar_unlock_snapshot_json)
     }
 
     func searchEntries(_ request: SearchRequest) throws -> [EntrySummary] {
@@ -305,6 +406,18 @@ final class BackendBridge {
 
     func moveEntry(_ request: MoveEntryFfiRequest) throws -> WriteReport {
         try call(request, anahtar_move_entry_json)
+    }
+
+    func listPasskeys(_ request: VaultRequest) throws -> [PasskeyMetadata] {
+        try call(request, anahtar_list_passkeys_json)
+    }
+
+    func createPasskey(_ request: PasskeyCreateFfiRequest) throws -> WriteReport {
+        try call(request, anahtar_create_passkey_json)
+    }
+
+    func assertPasskey(_ request: PasskeyAssertionFfiRequest) throws -> PasskeyAssertionResponse {
+        try call(request, anahtar_assert_passkey_json)
     }
 
     func listGroups(_ request: VaultRequest) throws -> [GroupSummary] {

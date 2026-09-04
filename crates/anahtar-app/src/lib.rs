@@ -5,17 +5,28 @@
 //! service state.
 
 use anahtar_core::{
-    add_entry_save_as_with_credentials, add_group_save_as_with_credentials, audit_database,
+    add_entry_save_as_with_credentials, add_group_save_as_with_credentials,
+    assert_passkey_save_as_with_credentials, audit_database,
+    create_passkey_entry_save_as_with_credentials, create_password_vault,
     delete_entry_save_as_with_credentials, delete_group_save_as_with_credentials,
-    edit_entry_save_as_with_credentials, inspect_header, list_entries, list_groups,
+    edit_entry_save_as_with_credentials, inspect_header, list_entries, list_groups, list_passkeys,
     move_entry_save_as_with_credentials, open_database_with_credentials,
     rename_group_save_as_with_credentials, safe_in_place_write_with_credentials,
     safe_in_place_write_without_backup_with_credentials, search_entries, show_entry_by_selector,
-    totp_code_by_selector, AddEntryRequest, AuditReport, EditEntryRequest, EntryDetail,
-    EntrySelector, EntrySummary, GroupSummary, InPlaceOptions, Result, SaveAsOptions, TotpCode,
-    VaultCredentials, VaultInfo, WriteReport,
+    totp_code_by_selector, AddEntryRequest, AuditReport, CreatedVaultSummary, EditEntryRequest,
+    EntryDetail, EntrySelector, EntrySummary, GroupSummary, InPlaceOptions,
+    PasskeyAssertionRequest, PasskeyAssertionResponse, PasskeyCreateRequest, PasskeyMetadata,
+    Result, SaveAsOptions, TotpCode, VaultCredentials, VaultInfo, WriteReport,
 };
+use serde::Serialize;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VaultSnapshot {
+    pub entries: Vec<EntrySummary>,
+    pub groups: Vec<GroupSummary>,
+    pub passkeys: Vec<PasskeyMetadata>,
+}
 
 #[derive(Debug, Clone)]
 pub enum WriteMode {
@@ -33,12 +44,33 @@ impl AnahtarService {
         inspect_header(path)
     }
 
+    pub fn create_vault(path: impl AsRef<Path>, password: &str) -> Result<VaultSnapshot> {
+        let created: CreatedVaultSummary = create_password_vault(path, password)?;
+        Ok(VaultSnapshot {
+            entries: created.entries,
+            groups: created.groups,
+            passkeys: created.passkeys,
+        })
+    }
+
     pub fn list(
         path: impl AsRef<Path>,
         credentials: &VaultCredentials,
     ) -> Result<Vec<EntrySummary>> {
         let db = open_database_with_credentials(path, credentials)?;
         Ok(list_entries(&db))
+    }
+
+    pub fn unlock_snapshot(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+    ) -> Result<VaultSnapshot> {
+        let db = open_database_with_credentials(path, credentials)?;
+        Ok(VaultSnapshot {
+            entries: list_entries(&db),
+            groups: list_groups(&db),
+            passkeys: list_passkeys(&db),
+        })
     }
 
     pub fn search(
@@ -71,6 +103,85 @@ impl AnahtarService {
     pub fn audit(path: impl AsRef<Path>, credentials: &VaultCredentials) -> Result<AuditReport> {
         let db = open_database_with_credentials(path, credentials)?;
         Ok(audit_database(&db))
+    }
+
+    pub fn list_passkeys(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+    ) -> Result<Vec<PasskeyMetadata>> {
+        let db = open_database_with_credentials(path, credentials)?;
+        Ok(list_passkeys(&db))
+    }
+
+    pub fn create_passkey(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+        request: PasskeyCreateRequest,
+        mode: WriteMode,
+    ) -> Result<Option<WriteReport>> {
+        let input_path = path.as_ref();
+        match mode {
+            WriteMode::DryRun => Ok(None),
+            WriteMode::SaveAs { output_path, force } => {
+                create_passkey_entry_save_as_with_credentials(
+                    input_path,
+                    credentials,
+                    SaveAsOptions { output_path, force },
+                    request,
+                )
+                .map(Some)
+            }
+            mode @ (WriteMode::InPlace { .. } | WriteMode::InPlaceNoBackup) => {
+                write_in_place(credentials, input_path, mode, |input, output| {
+                    create_passkey_entry_save_as_with_credentials(
+                        input,
+                        credentials,
+                        SaveAsOptions {
+                            output_path: output.to_path_buf(),
+                            force: false,
+                        },
+                        request,
+                    )
+                })
+                .map(Some)
+            }
+        }
+    }
+
+    pub fn assert_passkey_persisted(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+        request: PasskeyAssertionRequest,
+        mode: WriteMode,
+    ) -> Result<Option<PasskeyAssertionResponse>> {
+        let input_path = path.as_ref();
+        match mode {
+            WriteMode::DryRun => Ok(None),
+            WriteMode::SaveAs { output_path, force } => assert_passkey_save_as_with_credentials(
+                input_path,
+                credentials,
+                SaveAsOptions { output_path, force },
+                request,
+            )
+            .map(|(response, _report)| Some(response)),
+            mode @ (WriteMode::InPlace { .. } | WriteMode::InPlaceNoBackup) => {
+                let mut response_out = None;
+                write_in_place(credentials, input_path, mode, |input, output| {
+                    let (response, report) = assert_passkey_save_as_with_credentials(
+                        input,
+                        credentials,
+                        SaveAsOptions {
+                            output_path: output.to_path_buf(),
+                            force: false,
+                        },
+                        request,
+                    )?;
+                    response_out = Some(response);
+                    Ok(report)
+                })?;
+                Ok(response_out)
+            }
+        }
     }
 
     pub fn totp(
@@ -364,6 +475,20 @@ mod tests {
     }
 
     #[test]
+    fn service_creates_new_vault_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("new-vault.kdbx");
+        let snapshot = AnahtarService::create_vault(&output, "new-vault-password").unwrap();
+        assert!(snapshot.entries.is_empty());
+        assert!(snapshot.passkeys.is_empty());
+        assert!(snapshot
+            .groups
+            .iter()
+            .any(|group| group.path.ends_with("General/Web")));
+        assert!(output.exists());
+    }
+
+    #[test]
     fn service_lists_generated_vault_entries() {
         let vault = generated_vault();
         if !vault.exists() {
@@ -372,6 +497,93 @@ mod tests {
         let credentials = VaultCredentials::password_only("testpass");
         let entries = AnahtarService::list(vault, &credentials).unwrap();
         assert!(!entries.is_empty());
+    }
+
+    #[test]
+    fn service_unlock_snapshot_returns_all_safe_collections_from_one_open() {
+        let vault = generated_vault();
+        if !vault.exists() {
+            return;
+        }
+        let credentials = VaultCredentials::password_only("testpass");
+        let snapshot = AnahtarService::unlock_snapshot(&vault, &credentials).unwrap();
+        assert!(!snapshot.entries.is_empty());
+        assert!(!snapshot.groups.is_empty());
+        assert!(snapshot.passkeys.is_empty());
+        assert!(AnahtarService::unlock_snapshot(
+            &vault,
+            &VaultCredentials::password_only("wrong-password")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn service_passkey_create_list_assert_flow() {
+        let vault = generated_vault();
+        if !vault.exists() {
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.kdbx");
+        let output = dir.path().join("passkeys.kdbx");
+        std::fs::copy(&vault, &source).unwrap();
+        let credentials = VaultCredentials::password_only("testpass");
+
+        let service_credential_id = "c2VydmljZS1jcmVkZW50aWFs".to_string();
+        let _report = AnahtarService::create_passkey(
+            &source,
+            &credentials,
+            PasskeyCreateRequest {
+                group_path: "General/Web".to_string(),
+                title: "Service Passkey".to_string(),
+                rp_id: "github.com".to_string(),
+                user_name: "app-user".to_string(),
+                user_display_name: Some("App User".to_string()),
+                user_handle: None,
+                credential_id: Some(service_credential_id.clone()),
+                discoverable: true,
+            },
+            WriteMode::SaveAs {
+                output_path: output.clone(),
+                force: false,
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        let passkeys = AnahtarService::list_passkeys(&output, &credentials).unwrap();
+        let created = passkeys
+            .into_iter()
+            .find(|passkey| passkey.title.as_deref() == Some("Service Passkey"))
+            .expect("created passkey should appear in listing");
+        assert!(created.supported);
+        assert_eq!(created.rp_id, "github.com");
+
+        let assertion = AnahtarService::assert_passkey_persisted(
+            &output,
+            &credentials,
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://github.com".to_string(),
+                challenge: "local-challenge".to_string(),
+                credential_id: Some(created.credential_id.clone()),
+                client_data_json: None,
+            },
+            WriteMode::InPlaceNoBackup,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!assertion.signature.is_empty());
+        assert!(!assertion.authenticator_data.is_empty());
+        assert!(assertion.signature_counter >= 1);
+
+        let passkeys_after = AnahtarService::list_passkeys(&output, &credentials).unwrap();
+        let updated = passkeys_after
+            .into_iter()
+            .find(|passkey| passkey.credential_id == created.credential_id)
+            .unwrap();
+        assert_eq!(updated.signature_counter, assertion.signature_counter);
     }
 
     #[test]

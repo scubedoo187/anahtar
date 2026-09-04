@@ -1,7 +1,8 @@
 use anahtar_app::{AnahtarService, WriteMode};
 use anahtar_core::{
     AddEntryRequest, EditEntryRequest, EntryDetail, EntrySelector, EntrySummary, GroupSummary,
-    TotpCode, VaultCredentials, WriteReport,
+    PasskeyAssertionRequest, PasskeyCreateRequest, PasskeyMetadata, TotpCode, VaultCredentials,
+    WriteReport,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::ffi::{c_char, CStr, CString};
@@ -33,6 +34,13 @@ struct VaultRequest {
     path: String,
     password: String,
     key_file: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateVaultRequest {
+    path: String,
+    password: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,6 +183,58 @@ struct MoveEntryFfiRequest {
     no_backup: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct CreatePasskeyInput {
+    group_path: String,
+    title: String,
+    rp_id: String,
+    user_name: String,
+    user_display_name: Option<String>,
+    user_handle: Option<String>,
+    credential_id: Option<String>,
+    discoverable: bool,
+}
+
+impl From<CreatePasskeyInput> for PasskeyCreateRequest {
+    fn from(value: CreatePasskeyInput) -> Self {
+        Self {
+            group_path: value.group_path,
+            title: value.title,
+            rp_id: value.rp_id,
+            user_name: value.user_name,
+            user_display_name: value.user_display_name,
+            user_handle: value.user_handle,
+            credential_id: value.credential_id,
+            discoverable: value.discoverable,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PasskeyCreateFfiRequest {
+    path: String,
+    password: String,
+    key_file: Option<String>,
+    passkey: CreatePasskeyInput,
+    backup_dir: Option<String>,
+    #[serde(default)]
+    no_backup: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct PasskeyAssertionFfiRequest {
+    path: String,
+    password: String,
+    key_file: Option<String>,
+    rp_id: String,
+    origin: String,
+    challenge: String,
+    credential_id: Option<String>,
+    client_data_json: Option<String>,
+    backup_dir: Option<String>,
+    #[serde(default)]
+    no_backup: bool,
+}
 #[no_mangle]
 pub extern "C" fn anahtar_backend_status_json() -> *mut c_char {
     json_response(BackendStatus {
@@ -185,10 +245,27 @@ pub extern "C" fn anahtar_backend_status_json() -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn anahtar_create_vault_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: CreateVaultRequest| {
+        AnahtarService::create_vault(&request.path, &request.password)
+            .map_err(|error| ffi_error("create_failed", error))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn anahtar_unlock_vault_json(request_json: *const c_char) -> *mut c_char {
     request_response(request_json, |request: VaultRequest| {
         let credentials = credentials(&request.password, request.key_file.as_deref());
         AnahtarService::list(&request.path, &credentials)
+            .map_err(|error| ffi_error("unlock_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_unlock_snapshot_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: VaultRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::unlock_snapshot(&request.path, &credentials)
             .map_err(|error| ffi_error("unlock_failed", error))
     })
 }
@@ -214,6 +291,36 @@ pub extern "C" fn anahtar_show_entry_json(request_json: *const c_char) -> *mut c
             request.reveal_password,
         )
         .map_err(|error| ffi_error("read_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_list_passkeys_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: VaultRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::list_passkeys(&request.path, &credentials)
+            .map_err(|error| ffi_error("read_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_assert_passkey_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: PasskeyAssertionFfiRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::assert_passkey_persisted(
+            &request.path,
+            &credentials,
+            PasskeyAssertionRequest {
+                rp_id: request.rp_id,
+                origin: request.origin,
+                challenge: request.challenge,
+                credential_id: request.credential_id,
+                client_data_json: request.client_data_json,
+            },
+            write_mode(request.backup_dir, request.no_backup),
+        )
+        .and_then(required_response)
+        .map_err(|error| ffi_error("assertion_failed", error))
     })
 }
 
@@ -244,6 +351,21 @@ pub extern "C" fn anahtar_add_entry_json(request_json: *const c_char) -> *mut c_
             &request.path,
             &credentials,
             request.entry.into(),
+            write_mode(request.backup_dir, request.no_backup),
+        )
+        .and_then(required_report)
+        .map_err(|error| ffi_error("write_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_create_passkey_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: PasskeyCreateFfiRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::create_passkey(
+            &request.path,
+            &credentials,
+            request.passkey.into(),
             write_mode(request.backup_dir, request.no_backup),
         )
         .and_then(required_report)
@@ -445,6 +567,12 @@ fn required_report(report: Option<WriteReport>) -> anahtar_core::Result<WriteRep
     })
 }
 
+fn required_response<T>(response: Option<T>) -> anahtar_core::Result<T> {
+    response.ok_or_else(|| {
+        anahtar_core::AnahtarError::VerificationFailed("operation returned no response".to_string())
+    })
+}
+
 fn entry_is_in_group(entry_group_path: &str, group_path: &str) -> bool {
     let entry = normalize_group_path(entry_group_path);
     let group = normalize_group_path(group_path);
@@ -516,7 +644,14 @@ fn internal_error_json(message: &str) -> String {
 }
 
 #[allow(dead_code)]
-fn _assert_dtos_are_serializable(_: EntrySummary, _: EntryDetail, _: GroupSummary, _: TotpCode) {}
+fn _assert_dtos_are_serializable(
+    _: EntrySummary,
+    _: EntryDetail,
+    _: GroupSummary,
+    _: TotpCode,
+    _: PasskeyMetadata,
+) {
+}
 
 #[cfg(test)]
 mod tests {
@@ -537,6 +672,26 @@ mod tests {
     }
 
     #[test]
+    fn create_vault_returns_safe_initial_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("ffi-new-vault.kdbx");
+        let request = CString::new(format!(
+            r#"{{"path":"{}","password":"ffi-create-password"}}"#,
+            output.display()
+        ))
+        .unwrap();
+        let ptr = anahtar_create_vault_json(request.as_ptr());
+        let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().to_string();
+        unsafe { anahtar_string_free(ptr) };
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["ok"], true);
+        assert!(value["data"]["entries"].as_array().unwrap().is_empty());
+        assert!(value["data"]["passkeys"].as_array().unwrap().is_empty());
+        assert!(value["data"]["groups"].as_array().unwrap().len() >= 3);
+        assert!(!json.contains("ffi-create-password"));
+    }
+
+    #[test]
     fn unlock_vault_returns_entries() {
         let vault = test_vault_path();
         let request = CString::new(format!(
@@ -551,6 +706,26 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["ok"], true);
         assert!(value["data"].as_array().unwrap().len() >= 4);
+    }
+
+    #[test]
+    fn unlock_snapshot_returns_entries_groups_and_passkeys_without_credentials() {
+        let vault = test_vault_path();
+        let request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null}}"#,
+            vault.display()
+        ))
+        .unwrap();
+        let ptr = anahtar_unlock_snapshot_json(request.as_ptr());
+        let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().to_string();
+        unsafe { anahtar_string_free(ptr) };
+
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["ok"], true);
+        assert!(value["data"]["entries"].as_array().unwrap().len() >= 4);
+        assert!(!value["data"]["groups"].as_array().unwrap().is_empty());
+        assert!(value["data"]["passkeys"].as_array().unwrap().is_empty());
+        assert!(!json.contains("testpass"));
     }
 
     #[test]
@@ -569,6 +744,93 @@ mod tests {
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"]["kind"], "unlock_failed");
         assert!(!json.contains("wrong"));
+    }
+
+    #[test]
+    fn passkey_endpoints_support_create_list_and_assert() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.kdbx");
+        std::fs::copy(test_vault_path(), &source).unwrap();
+
+        let ffi_credential_id = "ZmZpLWNyZWRlbnRpYWw";
+        let create_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null,"passkey":{{"group_path":"General/Web","title":"FFI Passkey","rp_id":"github.com","user_name":"ffi-user","user_display_name":"FFI User","user_handle":null,"credential_id":"{}","discoverable":true}},"backup_dir":null,"no_backup":true}}"#,
+            source.display(), ffi_credential_id
+        ))
+        .unwrap();
+        let create_ptr = anahtar_create_passkey_json(create_request.as_ptr());
+        let create_json = unsafe { CStr::from_ptr(create_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(create_ptr) };
+        let create_value: serde_json::Value = serde_json::from_str(&create_json).unwrap();
+        assert_eq!(create_value["ok"], true);
+        let entry_id = create_value["data"]["changed_entry_id"]
+            .as_str()
+            .expect("created entry id")
+            .to_string();
+
+        let show_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null,"selector_kind":"id","selector_value":"{}","reveal_password":true}}"#,
+            source.display(), entry_id
+        ))
+        .unwrap();
+        let show_ptr = anahtar_show_entry_json(show_request.as_ptr());
+        let show_json = unsafe { CStr::from_ptr(show_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(show_ptr) };
+        let show_value: serde_json::Value = serde_json::from_str(&show_json).unwrap();
+        assert_eq!(show_value["ok"], true);
+        assert!(!show_json.contains("Anahtar.Passkey.PrivateKey"));
+
+        let list_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null}}"#,
+            source.display()
+        ))
+        .unwrap();
+        let list_ptr = anahtar_list_passkeys_json(list_request.as_ptr());
+        let list_json = unsafe { CStr::from_ptr(list_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(list_ptr) };
+        let list_value: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+        assert_eq!(list_value["ok"], true);
+        let passkeys = list_value["data"].as_array().unwrap();
+        assert!(passkeys
+            .iter()
+            .any(|entry| entry["title"].as_str() == Some("FFI Passkey")));
+
+        let assert_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null,"rp_id":"github.com","origin":"https://github.com","challenge":"ffi-challenge","credential_id":"{}","client_data_json":null,"backup_dir":null,"no_backup":true}}"#,
+            source.display(), ffi_credential_id
+        ))
+        .unwrap();
+        let assert_ptr = anahtar_assert_passkey_json(assert_request.as_ptr());
+        let assert_json = unsafe { CStr::from_ptr(assert_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(assert_ptr) };
+        let assert_value: serde_json::Value = serde_json::from_str(&assert_json).unwrap();
+        assert_eq!(assert_value["ok"], true);
+        assert!(assert_value["data"]["signature"].as_str().is_some());
+        assert_eq!(assert_value["data"]["signature_counter"], 1);
+
+        let list_after_ptr = anahtar_list_passkeys_json(list_request.as_ptr());
+        let list_after_json = unsafe { CStr::from_ptr(list_after_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(list_after_ptr) };
+        let list_after_value: serde_json::Value = serde_json::from_str(&list_after_json).unwrap();
+        let counter = list_after_value["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["title"].as_str() == Some("FFI Passkey"))
+            .unwrap()["signature_counter"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(counter, 1);
     }
 
     #[test]

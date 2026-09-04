@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extensionName__",
+  "version": "0.1.0",
+  "description": "__MSG_extensionDescription__",
+  "default_locale": "en",
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "__MSG_extensionName__"
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "anahtar-passkey-dev@example.local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvTBWjUpM0hGzbqCFg4hr96ZG06yVmMljeCRoP9/0T6tIZJChgOjjdGN7j2GOvkIgFx6pNESs5C9aaYZgFkhBPvJT5BT0AxDVXprU4TRIzW5Q/ceLfyw0lcrGa+YC5WTdThlVJuBqMtp+eDnSL7ir+d1/D09xojxKV5tB7lLAGWTbbGmvX8yd5Ek3cTvkvMSscHi+SaO843OIYoGRmCyR2tu/YqOqvHd66uke8vsjCj5s3OLFLqP6McSuFDCnsKZArCgOLUYrDj1bxB7JGT0EJoWRlnKJZHuk41tC3eaNMbxSb45DBllTGlIo3j9m5cgpY+rksXs9f62T1ywmEXPK0wIDAQAB"
+}

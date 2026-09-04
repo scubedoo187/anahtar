@@ -1,0 +1,9 @@
+{
+  "name": "com.anahtar.passkey",
+  "description": "Anahtar passkey native messaging bridge (development)",
+  "path": "__HOST_PATH__",
+  "type": "stdio",
+  "allowed_extensions": [
+    "anahtar-passkey-dev@example.local"
+  ]
+}

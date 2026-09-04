@@ -1,0 +1,4 @@
+{
+  "requestId": -339495685,
+  "requestDetailsJson": "{\"allowCredentials\":[{\"id\":\"BQYH\",\"transports\":[\"usb\",\"nfc\",\"ble\",\"hybrid\",\"internal\"],\"type\":\"public-key\"}],\"challenge\":\"AQIDBA\",\"extensions\":{\"remoteDesktopClientOverride\":{\"origin\":\"https://passkey.test:8443\",\"sameOriginWithAncestors\":true}},\"rpId\":\"passkey.test\",\"timeout\":180000,\"userVerification\":\"preferred\"}"
+}

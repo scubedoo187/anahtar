@@ -5,14 +5,14 @@
 //! explicit detail requests with `reveal_password = true`.
 
 use keepass::{
-    config::DatabaseVersion,
+    config::{DatabaseVersion, KdfConfig},
     db::{fields, Database, EntryRef, GroupRef},
     DatabaseKey,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -20,9 +20,28 @@ use std::{
 use thiserror::Error;
 use uuid::Uuid;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use p256::ecdsa::{signature::Signer, SigningKey, VerifyingKey};
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use url::Url;
+
 const KEEPASS_FILE_SIGNATURE: u32 = 0x9AA2_D903;
 const KDBX_SIGNATURE: u32 = 0xB54B_FB67;
 const KDB_SIGNATURE: u32 = 0xB54B_FB65;
+const PASSKEY_SCHEMA_VERSION_FIELD: &str = "Anahtar.Passkey.SchemaVersion";
+const PASSKEY_RP_ID_FIELD: &str = "Anahtar.Passkey.RPId";
+const PASSKEY_USER_HANDLE_FIELD: &str = "Anahtar.Passkey.UserHandle";
+const PASSKEY_USER_NAME_FIELD: &str = "Anahtar.Passkey.UserName";
+const PASSKEY_USER_DISPLAY_NAME_FIELD: &str = "Anahtar.Passkey.UserDisplayName";
+const PASSKEY_CREDENTIAL_ID_FIELD: &str = "Anahtar.Passkey.CredentialID";
+const PASSKEY_ALGORITHM_FIELD: &str = "Anahtar.Passkey.Algorithm";
+const PASSKEY_PUBLIC_KEY_FIELD: &str = "Anahtar.Passkey.PublicKey";
+const PASSKEY_PRIVATE_KEY_FIELD: &str = "Anahtar.Passkey.PrivateKey";
+const PASSKEY_SIGNATURE_COUNTER_FIELD: &str = "Anahtar.Passkey.SignatureCounter";
+const PASSKEY_DISCOVERABLE_FIELD: &str = "Anahtar.Passkey.Discoverable";
+const PASSKEY_SUPPORTED_SCHEMA_VERSION: u16 = 1;
+const PASSKEY_ES256_ALGORITHM: i32 = -7;
 
 #[derive(Debug, Error)]
 pub enum AnahtarError {
@@ -149,6 +168,13 @@ pub struct GroupSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CreatedVaultSummary {
+    pub entries: Vec<EntrySummary>,
+    pub groups: Vec<GroupSummary>,
+    pub passkeys: Vec<PasskeyMetadata>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct EntryDetail {
     pub id: String,
     pub group_path: String,
@@ -188,6 +214,55 @@ pub struct TotpCode {
     pub code: String,
     pub valid_for_seconds: u64,
     pub period_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasskeyMetadata {
+    pub entry_id: String,
+    pub title: Option<String>,
+    pub group_path: String,
+    pub schema_version: u16,
+    pub supported: bool,
+    pub rp_id: String,
+    pub user_name: String,
+    pub user_display_name: Option<String>,
+    pub user_handle: String,
+    pub credential_id: String,
+    pub algorithm: i32,
+    pub signature_counter: u32,
+    pub discoverable: bool,
+    pub validation_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasskeyCreateRequest {
+    pub group_path: String,
+    pub title: String,
+    pub rp_id: String,
+    pub user_name: String,
+    pub user_display_name: Option<String>,
+    pub user_handle: Option<String>,
+    pub credential_id: Option<String>,
+    pub discoverable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasskeyAssertionRequest {
+    pub rp_id: String,
+    pub origin: String,
+    pub challenge: String,
+    pub credential_id: Option<String>,
+    pub client_data_json: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasskeyAssertionResponse {
+    pub credential_id: String,
+    pub authenticator_data: String,
+    pub client_data_json: String,
+    pub signature: String,
+    pub user_handle: Option<String>,
+    pub signature_counter: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,6 +382,134 @@ pub fn inspect_header(path: impl AsRef<Path>) -> Result<VaultInfo> {
     })
 }
 
+pub fn create_password_vault(
+    output: impl AsRef<Path>,
+    password: &str,
+) -> Result<CreatedVaultSummary> {
+    let output = output.as_ref();
+    if password.is_empty() || password.len() > 1024 {
+        return Err(AnahtarError::VerificationFailed(
+            "master password must contain between 1 and 1024 UTF-8 bytes".to_string(),
+        ));
+    }
+    if output
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        != Some("kdbx")
+    {
+        return Err(AnahtarError::VerificationFailed(
+            "new vault path must use the .kdbx extension".to_string(),
+        ));
+    }
+    if output.exists() {
+        return Err(AnahtarError::OutputExists(output.to_path_buf()));
+    }
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if !parent.is_dir() {
+        return Err(AnahtarError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "new vault parent directory does not exist",
+        )));
+    }
+    let file_name = output
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("vault.kdbx");
+    let tmp = parent.join(format!(
+        ".{file_name}.anahtar-create-{}.tmp",
+        Uuid::new_v4()
+    ));
+
+    let write_result = (|| -> Result<CreatedVaultSummary> {
+        let mut database = Database::new();
+        database.config.version = DatabaseVersion::KDB4(1);
+        database.config.kdf_config = match database.config.kdf_config.clone() {
+            KdfConfig::Argon2 {
+                iterations,
+                memory,
+                parallelism,
+                version,
+            } => KdfConfig::Argon2id {
+                iterations,
+                memory,
+                parallelism,
+                version,
+            },
+            other => other,
+        };
+        database
+            .root_mut()
+            .edit(|root| root.name = "Root".to_string());
+        let general_id = database
+            .root_mut()
+            .add_group()
+            .edit(|group| group.name = "General".to_string())
+            .id();
+        database
+            .group_mut(general_id)
+            .ok_or_else(|| {
+                AnahtarError::VerificationFailed("new vault General group is missing".to_string())
+            })?
+            .add_group()
+            .edit(|group| group.name = "Web".to_string());
+
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        {
+            let mut file = options.open(&tmp)?;
+            database
+                .save(&mut file, DatabaseKey::new().with_password(password))
+                .map_err(|_| AnahtarError::SaveDatabase)?;
+            file.flush()?;
+            file.sync_all()?;
+        }
+
+        let verified = open_database(&tmp, password)?;
+        if database_version(&verified) != (KdbxVersion::Kdbx { major: 4, minor: 1 })
+            || count_groups(&verified) != 3
+            || verified.iter_all_entries().count() != 0
+        {
+            return Err(AnahtarError::VerificationFailed(
+                "new vault reopen verification failed".to_string(),
+            ));
+        }
+        match std::fs::hard_link(&tmp, output) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(AnahtarError::OutputExists(output.to_path_buf()));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if let Err(error) = std::fs::remove_file(&tmp) {
+            let _ = std::fs::remove_file(output);
+            return Err(error.into());
+        }
+        if let Ok(directory) = File::open(parent) {
+            let _ = directory.sync_all();
+        }
+        Ok(CreatedVaultSummary {
+            entries: list_entries(&verified),
+            groups: list_groups(&verified),
+            passkeys: list_passkeys(&verified),
+        })
+    })();
+
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_result
+}
+
 pub fn open_database(path: impl AsRef<Path>, password: &str) -> Result<Database> {
     open_database_with_credentials(path, &VaultCredentials::password_only(password))
 }
@@ -333,6 +536,186 @@ pub fn list_entries(db: &Database) -> Vec<EntrySummary> {
     collect_summaries(db.root(), db.root().name.clone(), &mut out);
     out.sort_by(|a, b| a.group_path.cmp(&b.group_path).then(a.title.cmp(&b.title)));
     out
+}
+
+pub fn list_passkeys(db: &Database) -> Vec<PasskeyMetadata> {
+    let mut out = Vec::new();
+    collect_passkey_metadata(db.root(), db.root().name.clone(), &mut out);
+    out.sort_by(|a, b| {
+        a.rp_id
+            .cmp(&b.rp_id)
+            .then(a.user_name.cmp(&b.user_name))
+            .then(a.credential_id.cmp(&b.credential_id))
+    });
+    out
+}
+
+pub fn assert_passkey(
+    db: &Database,
+    request: PasskeyAssertionRequest,
+) -> Result<PasskeyAssertionResponse> {
+    sign_passkey_assertion(db, request).map(|(_, response)| response)
+}
+
+fn sign_passkey_assertion(
+    db: &Database,
+    request: PasskeyAssertionRequest,
+) -> Result<(String, PasskeyAssertionResponse)> {
+    let (entry_id, metadata) = find_passkey_entry_for_assertion(db, &request)?;
+    if metadata.rp_id != request.rp_id {
+        return Err(AnahtarError::VerificationFailed(
+            "request rp_id does not match stored passkey rp_id".to_string(),
+        ));
+    }
+    if !passkey_origin_matches_rp_id(&request.origin, &metadata.rp_id) {
+        return Err(AnahtarError::VerificationFailed(
+            "request origin does not match stored rp_id".to_string(),
+        ));
+    }
+
+    let entry = find_entry(db, &entry_id)
+        .ok_or_else(|| AnahtarError::VerificationFailed("passkey entry missing".to_string()))?;
+    ensure_passkey_private_key_protected(&entry)?;
+    let private_key_bytes = passkey_private_key_bytes(&entry)?;
+    if private_key_bytes.len() != 32 {
+        return Err(AnahtarError::VerificationFailed(
+            "invalid passkey private key encoding".to_string(),
+        ));
+    }
+    let mut private_key_array = [0_u8; 32];
+    private_key_array.copy_from_slice(&private_key_bytes);
+    let signing_key = SigningKey::from_bytes(&private_key_array.into())
+        .map_err(|_| AnahtarError::VerificationFailed("invalid passkey private key".to_string()))?;
+
+    let rp_hash = Sha256::digest(metadata.rp_id.as_bytes());
+    let signature_counter = metadata.signature_counter.checked_add(1).ok_or_else(|| {
+        AnahtarError::VerificationFailed("passkey signature counter overflow".to_string())
+    })?;
+    let mut authenticator_data = Vec::with_capacity(37);
+    authenticator_data.extend_from_slice(&rp_hash);
+    authenticator_data.push(0x01);
+    authenticator_data.extend_from_slice(&signature_counter.to_be_bytes());
+
+    let client_data_json = client_data_json_for_assertion(&request)?;
+    let client_data_hash = Sha256::digest(client_data_json.as_bytes());
+    let mut to_sign = authenticator_data.clone();
+    to_sign.extend_from_slice(&client_data_hash);
+
+    let signature: p256::ecdsa::Signature = signing_key.sign(&to_sign);
+
+    Ok((
+        entry_id,
+        PasskeyAssertionResponse {
+            credential_id: metadata.credential_id,
+            authenticator_data: URL_SAFE_NO_PAD.encode(authenticator_data),
+            client_data_json,
+            signature: URL_SAFE_NO_PAD.encode(signature.to_der().to_bytes()),
+            user_handle: Some(metadata.user_handle),
+            signature_counter,
+        },
+    ))
+}
+
+fn assert_passkey_and_increment_counter(
+    db: &mut Database,
+    request: PasskeyAssertionRequest,
+) -> Result<(String, PasskeyAssertionResponse)> {
+    let (entry_id, response) = sign_passkey_assertion(db, request)?;
+    let uuid = Uuid::parse_str(&entry_id)
+        .map_err(|_| AnahtarError::VerificationFailed("invalid passkey entry id".to_string()))?;
+    let mut entry = db
+        .entry_mut(keepass::db::EntryId::from_uuid(uuid))
+        .ok_or_else(|| AnahtarError::VerificationFailed("passkey entry missing".to_string()))?;
+    entry.set_unprotected(
+        PASSKEY_SIGNATURE_COUNTER_FIELD,
+        response.signature_counter.to_string(),
+    );
+    Ok((entry_id, response))
+}
+
+fn find_passkey_entry_for_assertion(
+    db: &Database,
+    request: &PasskeyAssertionRequest,
+) -> Result<(String, PasskeyMetadata)> {
+    let mut matches = list_passkeys(db)
+        .into_iter()
+        .filter(|metadata| metadata.supported)
+        .filter(|metadata| metadata.rp_id == request.rp_id)
+        .collect::<Vec<_>>();
+
+    if let Some(credential_id) = request.credential_id.as_ref() {
+        matches.retain(|metadata| metadata.credential_id == *credential_id);
+    }
+
+    let chosen = match matches.len() {
+        0 => {
+            return Err(AnahtarError::VerificationFailed(
+                "no matching passkey credential for assertion request".to_string(),
+            ))
+        }
+        1 => matches.remove(0),
+        _ => {
+            return Err(AnahtarError::VerificationFailed(
+                "multiple matching passkey credentials; credential_id is required".to_string(),
+            ))
+        }
+    };
+
+    let entry_id = chosen.entry_id.clone();
+    Ok((entry_id, chosen))
+}
+
+fn passkey_private_key_bytes(entry: &EntryRef<'_>) -> Result<Vec<u8>> {
+    let raw = passkey_field(entry, PASSKEY_PRIVATE_KEY_FIELD).ok_or_else(|| {
+        AnahtarError::VerificationFailed("passkey private key missing".to_string())
+    })?;
+    URL_SAFE_NO_PAD.decode(raw).map_err(|_| {
+        AnahtarError::VerificationFailed("invalid passkey private key encoding".to_string())
+    })
+}
+
+fn ensure_passkey_private_key_protected(entry: &EntryRef<'_>) -> Result<()> {
+    match entry.fields.get(PASSKEY_PRIVATE_KEY_FIELD) {
+        Some(value) if value.is_protected() => Ok(()),
+        Some(_) => Err(AnahtarError::VerificationFailed(
+            "passkey private key field is not protected".to_string(),
+        )),
+        None => Err(AnahtarError::VerificationFailed(
+            "passkey private key missing".to_string(),
+        )),
+    }
+}
+
+fn client_data_json_for_assertion(request: &PasskeyAssertionRequest) -> Result<String> {
+    if let Some(client_data_json) = request.client_data_json.as_ref() {
+        let value: serde_json::Value = serde_json::from_str(client_data_json)
+            .map_err(|_| AnahtarError::VerificationFailed("invalid clientDataJSON".to_string()))?;
+        if value.get("type").and_then(|value| value.as_str()) != Some("webauthn.get") {
+            return Err(AnahtarError::VerificationFailed(
+                "clientDataJSON type mismatch".to_string(),
+            ));
+        }
+        if value.get("origin").and_then(|value| value.as_str()) != Some(request.origin.as_str()) {
+            return Err(AnahtarError::VerificationFailed(
+                "clientDataJSON origin mismatch".to_string(),
+            ));
+        }
+        if value.get("challenge").and_then(|value| value.as_str())
+            != Some(request.challenge.as_str())
+        {
+            return Err(AnahtarError::VerificationFailed(
+                "clientDataJSON challenge mismatch".to_string(),
+            ));
+        }
+        return Ok(client_data_json.clone());
+    }
+
+    Ok(serde_json::json!({
+        "type": "webauthn.get",
+        "challenge": request.challenge,
+        "origin": request.origin,
+    })
+    .to_string())
 }
 
 pub fn audit_database(db: &Database) -> AuditReport {
@@ -614,6 +997,177 @@ pub fn add_entry_save_as_with_credentials(
         backup_path: None,
         final_target_path: None,
     })
+}
+
+pub fn create_passkey_entry_save_as(
+    input: impl AsRef<Path>,
+    password: &str,
+    options: SaveAsOptions,
+    request: PasskeyCreateRequest,
+) -> Result<WriteReport> {
+    create_passkey_entry_save_as_with_credentials(
+        input,
+        &VaultCredentials::password_only(password),
+        options,
+        request,
+    )
+}
+
+pub fn create_passkey_entry_save_as_with_credentials(
+    input: impl AsRef<Path>,
+    credentials: &VaultCredentials,
+    options: SaveAsOptions,
+    mut request: PasskeyCreateRequest,
+) -> Result<WriteReport> {
+    let input = input.as_ref();
+    ensure_input_output_distinct(input, &options.output_path)?;
+
+    let rp_id = canonicalize_rp_id(&request.rp_id)?;
+    let user_handle = request
+        .user_handle
+        .take()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| random_base64url(16));
+    let credential_id = request
+        .credential_id
+        .take()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| random_base64url(16));
+    validate_base64url_value(&user_handle, PASSKEY_USER_HANDLE_FIELD)?;
+    validate_base64url_value(&credential_id, PASSKEY_CREDENTIAL_ID_FIELD)?;
+
+    let mut db = open_database_with_credentials(input, credentials)?;
+    let input_version = database_version(&db);
+    let input_group_count = count_groups(&db);
+    let input_entry_count = db.iter_all_entries().count();
+    let group_id = group_id_by_path(&db, &request.group_path)?;
+
+    let (private_key, public_key) = generate_p256_keypair_base64();
+    let username = request.user_name.clone();
+    let changed_entry_id = {
+        let mut group = db
+            .group_mut(group_id)
+            .ok_or_else(|| AnahtarError::GroupNotFound(request.group_path.clone()))?;
+        let mut entry = group.add_entry();
+        entry.set_unprotected(fields::TITLE, request.title);
+        entry.set_unprotected(fields::USERNAME, username);
+        entry.set_unprotected(
+            PASSKEY_SCHEMA_VERSION_FIELD,
+            PASSKEY_SUPPORTED_SCHEMA_VERSION.to_string(),
+        );
+        entry.set_unprotected(PASSKEY_RP_ID_FIELD, rp_id);
+        entry.set_unprotected(PASSKEY_USER_HANDLE_FIELD, user_handle);
+        entry.set_unprotected(PASSKEY_USER_NAME_FIELD, request.user_name);
+        if let Some(display_name) = request.user_display_name {
+            entry.set_unprotected(PASSKEY_USER_DISPLAY_NAME_FIELD, display_name);
+        }
+        entry.set_unprotected(PASSKEY_CREDENTIAL_ID_FIELD, credential_id);
+        entry.set_unprotected(PASSKEY_ALGORITHM_FIELD, PASSKEY_ES256_ALGORITHM.to_string());
+        entry.set_unprotected(PASSKEY_PUBLIC_KEY_FIELD, public_key);
+        entry.set_protected(PASSKEY_PRIVATE_KEY_FIELD, private_key);
+        entry.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "0");
+        entry.set_unprotected(
+            PASSKEY_DISCOVERABLE_FIELD,
+            if request.discoverable {
+                "true"
+            } else {
+                "false"
+            },
+        );
+        entry.id().uuid().to_string()
+    };
+
+    let output_path = options.output_path;
+    let (output_group_count, output_entry_count) = save_as_kdbx41_verified(
+        &mut db,
+        input,
+        &output_path,
+        credentials,
+        options.force,
+        SaveAsVerification {
+            expected_group_count: input_group_count,
+            expected_entry_count: input_entry_count + 1,
+        },
+        |saved| {
+            let found = find_entry(saved, &changed_entry_id).is_some();
+            found
+                .then_some(())
+                .ok_or_else(|| AnahtarError::EntryNotFound(changed_entry_id.clone()))
+        },
+    )?;
+
+    Ok(WriteReport {
+        operation: WriteOperation::Add,
+        input_path: input.to_path_buf(),
+        output_path,
+        input_version,
+        output_version: KdbxVersion::Kdbx { major: 4, minor: 1 },
+        input_group_count,
+        input_entry_count,
+        output_group_count,
+        output_entry_count,
+        changed_entry_id: Some(changed_entry_id),
+        backup_path: None,
+        final_target_path: None,
+    })
+}
+
+pub fn assert_passkey_save_as_with_credentials(
+    input: impl AsRef<Path>,
+    credentials: &VaultCredentials,
+    options: SaveAsOptions,
+    request: PasskeyAssertionRequest,
+) -> Result<(PasskeyAssertionResponse, WriteReport)> {
+    let input = input.as_ref();
+    ensure_input_output_distinct(input, &options.output_path)?;
+
+    let mut db = open_database_with_credentials(input, credentials)?;
+    let input_version = database_version(&db);
+    let input_group_count = count_groups(&db);
+    let input_entry_count = db.iter_all_entries().count();
+    let (changed_entry_id, response) = assert_passkey_and_increment_counter(&mut db, request)?;
+
+    let output_path = options.output_path;
+    let expected_counter = response.signature_counter.to_string();
+    let changed_entry_id_for_verify = changed_entry_id.clone();
+    let (output_group_count, output_entry_count) = save_as_kdbx41_verified(
+        &mut db,
+        input,
+        &output_path,
+        credentials,
+        options.force,
+        SaveAsVerification {
+            expected_group_count: input_group_count,
+            expected_entry_count: input_entry_count,
+        },
+        move |saved| {
+            let entry = find_entry(saved, &changed_entry_id_for_verify)
+                .ok_or_else(|| AnahtarError::EntryNotFound(changed_entry_id_for_verify.clone()))?;
+            match passkey_field(&entry, PASSKEY_SIGNATURE_COUNTER_FIELD).as_deref() {
+                Some(counter) if counter == expected_counter => Ok(()),
+                _ => Err(AnahtarError::VerificationFailed(
+                    "saved passkey signature counter mismatch".to_string(),
+                )),
+            }
+        },
+    )?;
+
+    let report = WriteReport {
+        operation: WriteOperation::Edit,
+        input_path: input.to_path_buf(),
+        output_path,
+        input_version,
+        output_version: KdbxVersion::Kdbx { major: 4, minor: 1 },
+        input_group_count,
+        input_entry_count,
+        output_group_count,
+        output_entry_count,
+        changed_entry_id: Some(changed_entry_id),
+        backup_path: None,
+        final_target_path: None,
+    };
+
+    Ok((response, report))
 }
 
 pub fn edit_entry_save_as(
@@ -1462,6 +2016,89 @@ fn collect_summaries(group: GroupRef<'_>, path: String, out: &mut Vec<EntrySumma
     }
 }
 
+fn collect_passkey_metadata(group: GroupRef<'_>, path: String, out: &mut Vec<PasskeyMetadata>) {
+    for entry in group.entries() {
+        if let Some(metadata) = passkey_metadata_from_entry(entry, path.clone()) {
+            out.push(metadata);
+        }
+    }
+    for child in group.groups() {
+        let child_path = if path.is_empty() {
+            child.name.clone()
+        } else {
+            format!("{}/{}", path, child.name)
+        };
+        collect_passkey_metadata(child, child_path, out);
+    }
+}
+
+fn canonicalize_rp_id(value: &str) -> Result<String> {
+    let normalized = value.trim().trim_end_matches('.').to_lowercase();
+
+    if normalized.is_empty() {
+        return Err(AnahtarError::VerificationFailed(
+            "passkey rp_id is required and cannot be empty".to_string(),
+        ));
+    }
+    if normalized.contains("://")
+        || normalized.contains('/')
+        || normalized.contains('?')
+        || normalized.contains('#')
+        || normalized.contains(':')
+        || normalized.chars().any(char::is_whitespace)
+    {
+        return Err(AnahtarError::VerificationFailed(
+            "passkey rp_id must be a host name without scheme, port, path, query, or fragment"
+                .to_string(),
+        ));
+    }
+
+    Ok(normalized)
+}
+
+fn passkey_origin_matches_rp_id(origin: &str, rp_id: &str) -> bool {
+    let Ok(parsed) = Url::parse(origin.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if parsed.path() != "/" || parsed.query().is_some() || parsed.fragment().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    host.trim_end_matches('.').eq_ignore_ascii_case(rp_id)
+}
+
+fn generate_p256_keypair_base64() -> (String, String) {
+    let mut rng = rand::thread_rng();
+    let mut private_key_bytes = [0_u8; 32];
+    let signing_key = loop {
+        rng.fill_bytes(&mut private_key_bytes);
+        if let Ok(key) = SigningKey::from_bytes(&private_key_bytes.into()) {
+            break key;
+        }
+    };
+    let private_key = signing_key.to_bytes();
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
+
+    (
+        URL_SAFE_NO_PAD.encode(private_key),
+        URL_SAFE_NO_PAD.encode(public_key.as_bytes()),
+    )
+}
+fn random_base64url(len: usize) -> String {
+    let mut bytes = vec![0_u8; len];
+    let mut rng = rand::thread_rng();
+    rng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
 fn summary_from_entry(entry: EntryRef<'_>, group_path: String) -> EntrySummary {
     EntrySummary {
         id: entry.id().uuid().to_string(),
@@ -1470,6 +2107,156 @@ fn summary_from_entry(entry: EntryRef<'_>, group_path: String) -> EntrySummary {
         username: entry.get_username().map(ToOwned::to_owned),
         url: entry.get_url().map(ToOwned::to_owned),
     }
+}
+
+fn passkey_metadata_from_entry(entry: EntryRef<'_>, group_path: String) -> Option<PasskeyMetadata> {
+    if !entry.fields.contains_key(PASSKEY_SCHEMA_VERSION_FIELD)
+        && !entry.fields.contains_key(PASSKEY_RP_ID_FIELD)
+        && !entry.fields.contains_key(PASSKEY_CREDENTIAL_ID_FIELD)
+    {
+        return None;
+    }
+
+    let schema_version = passkey_field(&entry, PASSKEY_SCHEMA_VERSION_FIELD)
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(0);
+    let rp_id = passkey_field(&entry, PASSKEY_RP_ID_FIELD).unwrap_or_default();
+    let user_name = passkey_field(&entry, PASSKEY_USER_NAME_FIELD).unwrap_or_default();
+    let user_display_name = passkey_field(&entry, PASSKEY_USER_DISPLAY_NAME_FIELD)
+        .filter(|value| !value.trim().is_empty());
+    let user_handle = passkey_field(&entry, PASSKEY_USER_HANDLE_FIELD).unwrap_or_default();
+    let credential_id = passkey_field(&entry, PASSKEY_CREDENTIAL_ID_FIELD).unwrap_or_default();
+    let algorithm = passkey_field(&entry, PASSKEY_ALGORITHM_FIELD)
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(0);
+    let signature_counter = passkey_field(&entry, PASSKEY_SIGNATURE_COUNTER_FIELD)
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    let discoverable = passkey_field(&entry, PASSKEY_DISCOVERABLE_FIELD)
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let validation_error = passkey_metadata_validation_error(&entry, schema_version, algorithm);
+
+    Some(PasskeyMetadata {
+        entry_id: entry.id().uuid().to_string(),
+        title: entry.get_title().map(ToOwned::to_owned),
+        group_path,
+        schema_version,
+        supported: validation_error.is_none(),
+        rp_id,
+        user_name,
+        user_display_name,
+        user_handle,
+        credential_id,
+        algorithm,
+        signature_counter,
+        discoverable,
+        validation_error,
+    })
+}
+
+fn passkey_field(entry: &EntryRef<'_>, field: &str) -> Option<String> {
+    entry
+        .fields
+        .get(field)
+        .map(|value| value.as_str().trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn passkey_metadata_validation_error(
+    entry: &EntryRef<'_>,
+    schema_version: u16,
+    algorithm: i32,
+) -> Option<String> {
+    let required = [
+        PASSKEY_SCHEMA_VERSION_FIELD,
+        PASSKEY_RP_ID_FIELD,
+        PASSKEY_USER_HANDLE_FIELD,
+        PASSKEY_USER_NAME_FIELD,
+        PASSKEY_CREDENTIAL_ID_FIELD,
+        PASSKEY_ALGORITHM_FIELD,
+        PASSKEY_PUBLIC_KEY_FIELD,
+        PASSKEY_PRIVATE_KEY_FIELD,
+        PASSKEY_SIGNATURE_COUNTER_FIELD,
+        PASSKEY_DISCOVERABLE_FIELD,
+    ];
+    for field in required {
+        if passkey_field(entry, field).is_none() {
+            return Some(format!("missing required field: {field}"));
+        }
+    }
+    if passkey_field(entry, PASSKEY_SCHEMA_VERSION_FIELD)
+        .is_some_and(|value| value.parse::<u16>().is_err())
+    {
+        return Some("invalid passkey schema version".to_string());
+    }
+    if schema_version != PASSKEY_SUPPORTED_SCHEMA_VERSION {
+        return Some(format!(
+            "unsupported passkey schema version: {schema_version}"
+        ));
+    }
+    if passkey_field(entry, PASSKEY_ALGORITHM_FIELD)
+        .is_some_and(|value| value.parse::<i32>().is_err())
+    {
+        return Some("invalid passkey algorithm".to_string());
+    }
+    if algorithm != PASSKEY_ES256_ALGORITHM {
+        return Some(format!("unsupported passkey algorithm: {algorithm}"));
+    }
+    if passkey_field(entry, PASSKEY_SIGNATURE_COUNTER_FIELD)
+        .is_some_and(|value| value.parse::<u32>().is_err())
+    {
+        return Some("invalid passkey signature counter".to_string());
+    }
+    if let Some(error) = validate_base64url_field(entry, PASSKEY_USER_HANDLE_FIELD) {
+        return Some(error);
+    }
+    if let Some(error) = validate_base64url_field(entry, PASSKEY_CREDENTIAL_ID_FIELD) {
+        return Some(error);
+    }
+    let public_key = match validate_base64url_field(entry, PASSKEY_PUBLIC_KEY_FIELD) {
+        Some(error) => return Some(error),
+        None => URL_SAFE_NO_PAD
+            .decode(passkey_field(entry, PASSKEY_PUBLIC_KEY_FIELD).unwrap())
+            .expect("validated passkey public key base64url"),
+    };
+    if VerifyingKey::from_sec1_bytes(&public_key).is_err() {
+        return Some("invalid passkey public key".to_string());
+    }
+    if entry
+        .fields
+        .get(PASSKEY_PRIVATE_KEY_FIELD)
+        .is_none_or(|value| !value.is_protected())
+    {
+        return Some("passkey private key field is not protected".to_string());
+    }
+    let private_key = match validate_base64url_field(entry, PASSKEY_PRIVATE_KEY_FIELD) {
+        Some(error) => return Some(error),
+        None => URL_SAFE_NO_PAD
+            .decode(passkey_field(entry, PASSKEY_PRIVATE_KEY_FIELD).unwrap())
+            .expect("validated passkey private key base64url"),
+    };
+    if private_key.len() != 32 {
+        return Some("invalid passkey private key length".to_string());
+    }
+    None
+}
+
+fn validate_base64url_field(entry: &EntryRef<'_>, field: &str) -> Option<String> {
+    let value = passkey_field(entry, field)?;
+    if value.contains('=') || URL_SAFE_NO_PAD.decode(value).is_err() {
+        return Some(format!("invalid base64url field: {field}"));
+    }
+    None
+}
+
+fn validate_base64url_value(value: &str, field: &str) -> Result<()> {
+    if value.contains('=') || URL_SAFE_NO_PAD.decode(value).is_err() {
+        return Err(AnahtarError::VerificationFailed(format!(
+            "invalid base64url field: {field}"
+        )));
+    }
+    Ok(())
 }
 
 fn detail_from_entry(
@@ -1481,7 +2268,12 @@ fn detail_from_entry(
     for (key, value) in &entry.fields {
         if matches!(
             key.as_str(),
-            fields::TITLE | fields::USERNAME | fields::PASSWORD | fields::URL | fields::NOTES
+            fields::TITLE
+                | fields::USERNAME
+                | fields::PASSWORD
+                | fields::URL
+                | fields::NOTES
+                | PASSKEY_PRIVATE_KEY_FIELD
         ) {
             continue;
         }
@@ -1571,6 +2363,553 @@ mod tests {
             revealed.custom_fields[0].value,
             "otpauth://totp/example?secret=SECRET"
         );
+    }
+
+    #[test]
+    fn passkey_private_key_is_never_returned_in_entry_detail() {
+        let mut db = Database::new();
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Passkey Detail");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "1");
+            e.set_protected(PASSKEY_PRIVATE_KEY_FIELD, "super-secret-private-key");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "example.com");
+        });
+
+        let hidden = show_entry(&db, "Passkey Detail", false).unwrap();
+        let revealed = show_entry(&db, "Passkey Detail", true).unwrap();
+
+        for detail in [hidden, revealed] {
+            assert!(detail
+                .custom_fields
+                .iter()
+                .all(|field| field.key != PASSKEY_PRIVATE_KEY_FIELD));
+            assert!(detail
+                .custom_fields
+                .iter()
+                .all(|field| field.value != "super-secret-private-key"));
+        }
+    }
+
+    #[test]
+    fn list_passkeys_parses_supported_and_unsupported_entries() {
+        let mut db = Database::new();
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Normal Account");
+            e.set_unprotected(fields::USERNAME, "alice");
+            e.set_protected(fields::PASSWORD, "password");
+        });
+
+        let (valid_private_key, valid_public_key) = generate_p256_keypair_base64();
+        let valid_credential_id = URL_SAFE_NO_PAD.encode(b"cred-valid");
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "GitHub Passkey");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "1");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "github.com");
+            e.set_unprotected(PASSKEY_USER_HANDLE_FIELD, "dXNlci1oYW5kbGVy");
+            e.set_unprotected(PASSKEY_USER_NAME_FIELD, "alice");
+            e.set_unprotected(PASSKEY_CREDENTIAL_ID_FIELD, valid_credential_id.clone());
+            e.set_unprotected(PASSKEY_ALGORITHM_FIELD, "-7");
+            e.set_unprotected(PASSKEY_PUBLIC_KEY_FIELD, valid_public_key);
+            e.set_protected(PASSKEY_PRIVATE_KEY_FIELD, valid_private_key);
+            e.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "17");
+            e.set_unprotected(PASSKEY_DISCOVERABLE_FIELD, "true");
+        });
+
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Legacy Passkey");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "0");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "legacy.example");
+            e.set_unprotected(PASSKEY_USER_HANDLE_FIELD, "dXNlcg");
+            e.set_unprotected(PASSKEY_USER_NAME_FIELD, "bob");
+            e.set_unprotected(PASSKEY_CREDENTIAL_ID_FIELD, "cred-legacy");
+            e.set_unprotected(PASSKEY_ALGORITHM_FIELD, "-8");
+            e.set_unprotected(PASSKEY_PUBLIC_KEY_FIELD, "pubkey");
+            e.set_unprotected(PASSKEY_PRIVATE_KEY_FIELD, "privkey");
+            e.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "1");
+            e.set_unprotected(PASSKEY_DISCOVERABLE_FIELD, "false");
+        });
+
+        let passkeys = list_passkeys(&db);
+        assert_eq!(passkeys.len(), 2);
+
+        let supported = passkeys
+            .iter()
+            .find(|p| p.credential_id == valid_credential_id)
+            .unwrap();
+        assert!(supported.supported);
+        assert!(supported.validation_error.is_none());
+        assert_eq!(supported.rp_id, "github.com");
+        assert_eq!(supported.schema_version, 1);
+        assert_eq!(supported.signature_counter, 17);
+
+        let unsupported = passkeys
+            .iter()
+            .find(|p| p.credential_id == "cred-legacy")
+            .unwrap();
+        assert!(!unsupported.supported);
+        assert!(unsupported
+            .validation_error
+            .as_deref()
+            .is_some_and(|err| err.contains("unsupported passkey schema")));
+    }
+
+    #[test]
+    fn passkey_metadata_rejects_malformed_crypto_fields() {
+        let mut db = Database::new();
+        let (private_key, public_key) = generate_p256_keypair_base64();
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Bad Counter");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "1");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "example.com");
+            e.set_unprotected(PASSKEY_USER_HANDLE_FIELD, URL_SAFE_NO_PAD.encode(b"user"));
+            e.set_unprotected(PASSKEY_USER_NAME_FIELD, "alice");
+            e.set_unprotected(PASSKEY_CREDENTIAL_ID_FIELD, URL_SAFE_NO_PAD.encode(b"cred"));
+            e.set_unprotected(PASSKEY_ALGORITHM_FIELD, "-7");
+            e.set_unprotected(PASSKEY_PUBLIC_KEY_FIELD, public_key);
+            e.set_protected(PASSKEY_PRIVATE_KEY_FIELD, private_key);
+            e.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "not-a-number");
+            e.set_unprotected(PASSKEY_DISCOVERABLE_FIELD, "true");
+        });
+        db.root_mut().add_entry().edit(|e| {
+            let (private_key, _) = generate_p256_keypair_base64();
+            e.set_unprotected(fields::TITLE, "Bad Public Key");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "1");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "example.com");
+            e.set_unprotected(PASSKEY_USER_HANDLE_FIELD, URL_SAFE_NO_PAD.encode(b"user"));
+            e.set_unprotected(PASSKEY_USER_NAME_FIELD, "alice");
+            e.set_unprotected(
+                PASSKEY_CREDENTIAL_ID_FIELD,
+                URL_SAFE_NO_PAD.encode(b"cred2"),
+            );
+            e.set_unprotected(PASSKEY_ALGORITHM_FIELD, "-7");
+            e.set_unprotected(
+                PASSKEY_PUBLIC_KEY_FIELD,
+                URL_SAFE_NO_PAD.encode(b"not-a-p256-key"),
+            );
+            e.set_protected(PASSKEY_PRIVATE_KEY_FIELD, private_key);
+            e.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "0");
+            e.set_unprotected(PASSKEY_DISCOVERABLE_FIELD, "true");
+        });
+        db.root_mut().add_entry().edit(|e| {
+            let (private_key, public_key) = generate_p256_keypair_base64();
+            e.set_unprotected(fields::TITLE, "Unprotected Private Key");
+            e.set_unprotected(PASSKEY_SCHEMA_VERSION_FIELD, "1");
+            e.set_unprotected(PASSKEY_RP_ID_FIELD, "example.com");
+            e.set_unprotected(PASSKEY_USER_HANDLE_FIELD, URL_SAFE_NO_PAD.encode(b"user"));
+            e.set_unprotected(PASSKEY_USER_NAME_FIELD, "alice");
+            e.set_unprotected(
+                PASSKEY_CREDENTIAL_ID_FIELD,
+                URL_SAFE_NO_PAD.encode(b"cred3"),
+            );
+            e.set_unprotected(PASSKEY_ALGORITHM_FIELD, "-7");
+            e.set_unprotected(PASSKEY_PUBLIC_KEY_FIELD, public_key);
+            e.set_unprotected(PASSKEY_PRIVATE_KEY_FIELD, private_key);
+            e.set_unprotected(PASSKEY_SIGNATURE_COUNTER_FIELD, "0");
+            e.set_unprotected(PASSKEY_DISCOVERABLE_FIELD, "true");
+        });
+
+        let passkeys = list_passkeys(&db);
+        assert_eq!(passkeys.len(), 3);
+        assert!(passkeys.iter().all(|passkey| !passkey.supported));
+        assert!(passkeys.iter().any(|passkey| passkey
+            .validation_error
+            .as_deref()
+            .is_some_and(|error| error.contains("signature counter"))));
+        assert!(passkeys.iter().any(|passkey| passkey
+            .validation_error
+            .as_deref()
+            .is_some_and(|error| error.contains("public key"))));
+        assert!(passkeys.iter().any(|passkey| passkey
+            .validation_error
+            .as_deref()
+            .is_some_and(|error| error.contains("not protected"))));
+    }
+
+    #[test]
+    fn create_passkey_entry_saves_private_key_in_protected_field() {
+        let vault = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        if !vault.exists() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.kdbx");
+        let output = dir.path().join("passkey-output.kdbx");
+        std::fs::copy(vault, &input).unwrap();
+
+        let _report = create_passkey_entry_save_as(
+            &input,
+            "testpass",
+            SaveAsOptions {
+                output_path: output.clone(),
+                force: false,
+            },
+            PasskeyCreateRequest {
+                group_path: "General/Web".to_string(),
+                title: "Web Login Passkey".to_string(),
+                rp_id: "example.com".to_string(),
+                user_name: "anahtar-user".to_string(),
+                user_display_name: Some("Anahtar User".to_string()),
+                user_handle: None,
+                credential_id: None,
+                discoverable: true,
+            },
+        )
+        .unwrap();
+
+        let updated_db = open_database(&output, "testpass").unwrap();
+        let passkeys = list_passkeys(&updated_db);
+        let created = passkeys
+            .into_iter()
+            .find(|passkey| passkey.title.as_deref() == Some("Web Login Passkey"))
+            .expect("created passkey metadata should be visible");
+        assert!(created.supported);
+        assert_eq!(created.rp_id, "example.com");
+        assert_eq!(created.user_name, "anahtar-user");
+        assert_eq!(created.user_display_name, Some("Anahtar User".to_string()));
+        assert_eq!(created.signature_counter, 0);
+
+        let entry = find_entry(&updated_db, &created.entry_id).expect("created entry should exist");
+        let private_key = entry
+            .fields
+            .get(PASSKEY_PRIVATE_KEY_FIELD)
+            .expect("private key should be present")
+            .as_str()
+            .to_string();
+        let public_key = entry
+            .fields
+            .get(PASSKEY_PUBLIC_KEY_FIELD)
+            .expect("public key should be present")
+            .as_str()
+            .to_string();
+        assert!(!private_key.is_empty());
+        assert!(!public_key.is_empty());
+        assert!(entry
+            .fields
+            .get(PASSKEY_PRIVATE_KEY_FIELD)
+            .expect("private key exists")
+            .is_protected());
+        assert!(!entry
+            .fields
+            .get(PASSKEY_PUBLIC_KEY_FIELD)
+            .expect("public key exists")
+            .is_protected());
+        assert!(entry
+            .fields
+            .get(PASSKEY_USER_DISPLAY_NAME_FIELD)
+            .is_some_and(|value| value.as_str() == "Anahtar User"));
+
+        for invalid_rp_id in [
+            "https://example.com",
+            "example.com:443",
+            "example.com/path",
+            "example.com?x=1",
+            "exa mple.com",
+        ] {
+            let err = create_passkey_entry_save_as(
+                &input,
+                "testpass",
+                SaveAsOptions {
+                    output_path: dir
+                        .path()
+                        .join(format!("invalid-{}.kdbx", invalid_rp_id.len())),
+                    force: false,
+                },
+                PasskeyCreateRequest {
+                    group_path: "General/Web".to_string(),
+                    title: "Invalid RP".to_string(),
+                    rp_id: invalid_rp_id.to_string(),
+                    user_name: "anahtar-user".to_string(),
+                    user_display_name: None,
+                    user_handle: None,
+                    credential_id: None,
+                    discoverable: true,
+                },
+            )
+            .expect_err("invalid rp_id must be rejected");
+            assert!(matches!(err, AnahtarError::VerificationFailed(_)));
+        }
+    }
+
+    #[test]
+    fn assert_passkey_rejects_rp_id_mismatch_and_signs_with_valid_request() {
+        let vault = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        if !vault.exists() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.kdbx");
+        let output = dir.path().join("passkey-output.kdbx");
+        std::fs::copy(vault, &input).unwrap();
+
+        let fixed_credential_id = URL_SAFE_NO_PAD.encode(b"fixed-credential-id");
+        let _ = create_passkey_entry_save_as(
+            &input,
+            "testpass",
+            SaveAsOptions {
+                output_path: output.clone(),
+                force: false,
+            },
+            PasskeyCreateRequest {
+                group_path: "General/Web".to_string(),
+                title: "Assertion Passkey".to_string(),
+                rp_id: "github.com".to_string(),
+                user_name: "assert-user".to_string(),
+                user_display_name: None,
+                user_handle: None,
+                credential_id: Some(fixed_credential_id),
+                discoverable: true,
+            },
+        )
+        .unwrap();
+
+        let updated_db = open_database(&output, "testpass").unwrap();
+        let passkeys = list_passkeys(&updated_db);
+        let created = passkeys
+            .into_iter()
+            .find(|passkey| passkey.title.as_deref() == Some("Assertion Passkey"))
+            .expect("created passkey metadata should be visible");
+        let credential_id = created.credential_id.clone();
+
+        let ok = assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://github.com".to_string(),
+                challenge: "test-challenge".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: Some(
+                    serde_json::json!({
+                        "type": "webauthn.get",
+                        "challenge": "test-challenge",
+                        "origin": "https://github.com"
+                    })
+                    .to_string(),
+                ),
+            },
+        )
+        .unwrap();
+        let authenticator_data = URL_SAFE_NO_PAD.decode(&ok.authenticator_data).unwrap();
+        assert_eq!(authenticator_data.len(), 37);
+        assert!(!ok.signature.is_empty());
+        assert_eq!(ok.signature_counter, 1);
+
+        let persisted_output = dir.path().join("passkey-asserted.kdbx");
+        let (persisted, _report) = assert_passkey_save_as_with_credentials(
+            &output,
+            &VaultCredentials::password_only("testpass"),
+            SaveAsOptions {
+                output_path: persisted_output.clone(),
+                force: false,
+            },
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://github.com".to_string(),
+                challenge: "persisted-challenge".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: Some(
+                    serde_json::json!({
+                        "type": "webauthn.get",
+                        "challenge": "persisted-challenge",
+                        "origin": "https://github.com"
+                    })
+                    .to_string(),
+                ),
+            },
+        )
+        .unwrap();
+        let persisted_db = open_database(&persisted_output, "testpass").unwrap();
+        let persisted_metadata = list_passkeys(&persisted_db)
+            .into_iter()
+            .find(|passkey| passkey.credential_id == credential_id)
+            .unwrap();
+        assert_eq!(
+            persisted_metadata.signature_counter,
+            persisted.signature_counter
+        );
+
+        let escaped = assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://github.com".to_string(),
+                challenge: "quote\"and\\slash".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: None,
+            },
+        )
+        .unwrap();
+        let client_data: serde_json::Value =
+            serde_json::from_str(&escaped.client_data_json).expect("valid escaped clientDataJSON");
+        assert_eq!(client_data["challenge"], "quote\"and\\slash");
+
+        assert!(assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://github.com".to_string(),
+                challenge: "expected-challenge".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: Some(
+                    serde_json::json!({
+                        "type": "webauthn.get",
+                        "challenge": "different-challenge",
+                        "origin": "https://github.com"
+                    })
+                    .to_string(),
+                ),
+            },
+        )
+        .is_err());
+
+        assert!(assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "other.com".to_string(),
+                origin: "https://other.com".to_string(),
+                challenge: "test-challenge".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: Some(
+                    serde_json::json!({
+                        "type": "webauthn.get",
+                        "challenge": "test-challenge",
+                        "origin": "https://other.com"
+                    })
+                    .to_string(),
+                ),
+            },
+        )
+        .is_err());
+
+        assert!(assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "github.com".to_string(),
+                origin: "https://other.com".to_string(),
+                challenge: "test-challenge".to_string(),
+                credential_id: Some(credential_id.clone()),
+                client_data_json: Some(
+                    serde_json::json!({
+                        "type": "webauthn.get",
+                        "challenge": "test-challenge",
+                        "origin": "https://github.com"
+                    })
+                    .to_string(),
+                ),
+            },
+        )
+        .is_err());
+
+        for invalid_origin in [
+            "http://github.com",
+            "github.com",
+            "not a url",
+            "https://github.com/path",
+            "https://github.com?query=1",
+        ] {
+            assert!(assert_passkey(
+                &updated_db,
+                PasskeyAssertionRequest {
+                    rp_id: "github.com".to_string(),
+                    origin: invalid_origin.to_string(),
+                    challenge: "test-challenge".to_string(),
+                    credential_id: Some(credential_id.clone()),
+                    client_data_json: None,
+                },
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn passkey_local_assertion_harness_without_browser() {
+        let vault = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        if !vault.exists() {
+            return;
+        }
+
+        use p256::ecdsa::{signature::Verifier, Signature, SigningKey};
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.kdbx");
+        let output = dir.path().join("passkey-output.kdbx");
+        std::fs::copy(vault, &input).unwrap();
+
+        let harness_credential_id = URL_SAFE_NO_PAD.encode(b"harness-credential");
+        let report = create_passkey_entry_save_as(
+            &input,
+            "testpass",
+            SaveAsOptions {
+                output_path: output.clone(),
+                force: false,
+            },
+            PasskeyCreateRequest {
+                group_path: "General/Web".to_string(),
+                title: "Browserless Harness Passkey".to_string(),
+                rp_id: "example.com".to_string(),
+                user_name: "harness-user".to_string(),
+                user_display_name: Some("Harness".to_string()),
+                user_handle: Some("aGFuZGxlci11c2Vy".to_string()),
+                credential_id: Some(harness_credential_id.clone()),
+                discoverable: true,
+            },
+        )
+        .unwrap();
+
+        let updated_db = open_database(&output, "testpass").unwrap();
+        let created_entry_id = report
+            .changed_entry_id
+            .clone()
+            .expect("passkey creation should return created entry id");
+        let entry =
+            find_entry(&updated_db, &created_entry_id).expect("created passkey entry exists");
+
+        let private_key = URL_SAFE_NO_PAD
+            .decode(
+                entry
+                    .fields
+                    .get(PASSKEY_PRIVATE_KEY_FIELD)
+                    .unwrap()
+                    .as_str(),
+            )
+            .expect("valid private key stored in vault");
+        let private_key_array: [u8; 32] = private_key
+            .try_into()
+            .expect("private key must be 32 bytes");
+        let signing_key = SigningKey::from_bytes(&private_key_array.into()).unwrap();
+        let verifying_key = signing_key.verifying_key();
+
+        let challenge = "harness-browserless-challenge";
+        let assertion = assert_passkey(
+            &updated_db,
+            PasskeyAssertionRequest {
+                rp_id: "example.com".to_string(),
+                origin: "https://example.com".to_string(),
+                challenge: challenge.to_string(),
+                credential_id: Some(harness_credential_id.clone()),
+                client_data_json: None,
+            },
+        )
+        .unwrap();
+
+        let mut signed_message = URL_SAFE_NO_PAD
+            .decode(assertion.authenticator_data)
+            .expect("valid authenticator_data")
+            .to_vec();
+        assert_eq!(signed_message.len(), 37);
+        let client_data_hash = Sha256::digest(assertion.client_data_json.as_bytes());
+        signed_message.extend_from_slice(&client_data_hash);
+
+        let signature_bytes = URL_SAFE_NO_PAD
+            .decode(assertion.signature)
+            .expect("valid assertion signature");
+        let signature = Signature::from_der(&signature_bytes).expect("valid DER signature");
+        verifying_key
+            .verify(&signed_message, &signature)
+            .expect("harness should verify generated assertion");
+        assert_eq!(assertion.signature_counter, 1);
+        assert_eq!(assertion.credential_id, harness_credential_id);
+        assert_eq!(assertion.user_handle, Some("aGFuZGxlci11c2Vy".to_string()));
     }
 
     #[test]

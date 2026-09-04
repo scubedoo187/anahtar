@@ -1,0 +1,21 @@
+{
+  "extensionName": { "message": "Anahtar Browser Sign-in" },
+  "extensionDescription": { "message": "Browser sign-in support for Anahtar. Coming soon." },
+  "popupTitle": { "message": "Anahtar Browser Sign-in" },
+  "comingSoonTitle": { "message": "Coming Soon" },
+  "comingSoonDescription": { "message": "Signing in to websites with Anahtar passkeys will be available in a future update." },
+  "developerPreview": { "message": "Developer Preview" },
+  "developerWarning": { "message": "Use only test accounts and copied test vaults." },
+  "browserConnection": { "message": "Browser connection" },
+  "checkingConnection": { "message": "Checking availability…" },
+  "enablePreview": { "message": "Enable preview" },
+  "disablePreview": { "message": "Disable preview" },
+  "statusTitle": { "message": "Status" },
+  "noRequest": { "message": "No request sent." },
+  "previewUnavailable": { "message": "The browser sign-in preview isn't available in this browser." },
+  "previewEnabled": { "message": "The preview is on. Anahtar will ask before every sign-in." },
+  "previewDisabled": { "message": "The preview is off. Your browser will use its usual sign-in method." },
+  "statusUnavailable": { "message": "Anahtar couldn't check the browser connection." },
+  "enableFailed": { "message": "Anahtar couldn't turn on the preview." },
+  "disableFailed": { "message": "Anahtar couldn't turn off the preview." }
+}

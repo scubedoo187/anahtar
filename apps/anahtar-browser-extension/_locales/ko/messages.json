@@ -1,0 +1,21 @@
+{
+  "extensionName": { "message": "Anahtar 브라우저 로그인" },
+  "extensionDescription": { "message": "Anahtar 브라우저 로그인 기능입니다. 곧 제공될 예정입니다." },
+  "popupTitle": { "message": "Anahtar 브라우저 로그인" },
+  "comingSoonTitle": { "message": "곧 제공 예정" },
+  "comingSoonDescription": { "message": "Anahtar 패스키로 웹사이트에 로그인하는 기능은 추후 업데이트에서 제공될 예정입니다." },
+  "developerPreview": { "message": "개발자 미리보기" },
+  "developerWarning": { "message": "테스트 계정과 복사된 테스트 금고만 사용하세요." },
+  "browserConnection": { "message": "브라우저 연결" },
+  "checkingConnection": { "message": "사용 가능 여부 확인 중…" },
+  "enablePreview": { "message": "미리보기 켜기" },
+  "disablePreview": { "message": "미리보기 끄기" },
+  "statusTitle": { "message": "상태" },
+  "noRequest": { "message": "보낸 요청이 없습니다." },
+  "previewUnavailable": { "message": "이 브라우저에서는 로그인 미리보기를 사용할 수 없습니다." },
+  "previewEnabled": { "message": "미리보기가 켜져 있습니다. 로그인할 때마다 Anahtar가 확인합니다." },
+  "previewDisabled": { "message": "미리보기가 꺼져 있습니다. 브라우저의 기본 로그인 방식을 사용합니다." },
+  "statusUnavailable": { "message": "브라우저 연결 상태를 확인하지 못했습니다." },
+  "enableFailed": { "message": "미리보기를 켜지 못했습니다." },
+  "disableFailed": { "message": "미리보기를 끄지 못했습니다." }
+}
