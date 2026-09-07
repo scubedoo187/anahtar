@@ -42,6 +42,8 @@
 "create.confirm" = "Confirm password";
 "create.confirm_placeholder" = "Enter the same password again";
 "create.recovery_warning" = "Anahtar cannot recover this password. Keep a safe copy somewhere else.";
+"create.recovery_acknowledgment" = "I saved this vault password somewhere safe. Anahtar cannot recover it.";
+"create.error.recovery_acknowledgment" = "Confirm that you saved the generated vault password somewhere safe.";
 "create.action" = "Create Vault";
 "create.panel_title" = "Create Password Vault";
 "create.panel_continue" = "Continue";
@@ -85,6 +87,24 @@
 "items.moved_to_trash" = "Item moved to Trash.";
 "items.select_title" = "Select an item";
 "items.select_subtitle" = "Choose an item to view its details.";
+
+"password.generate" = "Generate Secure Password";
+"password.generate_again" = "Generate Again";
+"password.show" = "Show";
+"password.hide" = "Hide";
+"password.copy" = "Copy";
+"password.options" = "Options…";
+"password.options_title" = "Password Options";
+"password.length" = "Length: %d";
+"password.include_numbers" = "Include numbers";
+"password.include_symbols" = "Include symbols";
+"password.exclude_ambiguous" = "Avoid similar-looking characters";
+"password.use_defaults" = "Use Defaults";
+"password.next_summary" = "Next password: %d random characters";
+"password.generated_summary" = "Generated: %d random characters";
+"password.short_note" = "Shorter than Anahtar’s 32-character default.";
+"password.replace_title" = "Replace Password?";
+"password.replace_message" = "Replace the password you entered with a new generated password?";
 
 "detail.title" = "Details";
 "detail.edit" = "Edit item";
@@ -203,6 +223,7 @@
 
 "error.shortcut_unavailable" = "Anahtar couldn't set up the keyboard shortcut. Restart the app and try again.";
 "error.unlock" = "Anahtar couldn't open this vault. Check the password, key file, and selected file.";
+"error.password_generation" = "Couldn't generate a password. Try again.";
 "error.create" = "Anahtar couldn't create the vault. Try another location or file name.";
 "error.read" = "Anahtar couldn't read that item. Lock and reopen the vault, then try again.";
 "error.write" = "Anahtar couldn't save your changes. Reopen the vault and try again.";

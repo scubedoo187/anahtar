@@ -63,6 +63,8 @@ pub enum AnahtarError {
     GroupNotFound(String),
     #[error("invalid group path: {0}")]
     InvalidGroupPath(String),
+    #[error("invalid password generator options: {0}")]
+    InvalidPasswordGeneratorOptions(String),
     #[error("input and output paths resolve to the same file: {0}")]
     InputOutputSame(PathBuf),
     #[error("output already exists: {0}")]

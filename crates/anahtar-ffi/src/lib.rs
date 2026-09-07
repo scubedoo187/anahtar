@@ -1,8 +1,8 @@
 use anahtar_app::{AnahtarService, WriteMode};
 use anahtar_core::{
-    AddEntryRequest, EditEntryRequest, EntryDetail, EntrySelector, EntrySummary, GroupSummary,
-    PasskeyAssertionRequest, PasskeyCreateRequest, PasskeyMetadata, TotpCode, VaultCredentials,
-    WriteReport,
+    generate_password, AddEntryRequest, EditEntryRequest, EntryDetail, EntrySelector, EntrySummary,
+    GroupSummary, PasskeyAssertionRequest, PasskeyCreateRequest, PasskeyMetadata,
+    PasswordGeneratorOptions, TotpCode, VaultCredentials, WriteReport,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::ffi::{c_char, CStr, CString};
@@ -241,6 +241,13 @@ pub extern "C" fn anahtar_backend_status_json() -> *mut c_char {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
         service: "anahtar-app",
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_generate_password_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |options: PasswordGeneratorOptions| {
+        generate_password(options).map_err(|error| ffi_error("generation_failed", error))
     })
 }
 
@@ -669,6 +676,37 @@ mod tests {
         assert_eq!(value["ok"], true);
         assert_eq!(value["data"]["status"], "ok");
         assert_eq!(value["data"]["service"], "anahtar-app");
+    }
+
+    #[test]
+    fn generates_password_without_exposing_it_in_errors() {
+        let request = CString::new(
+            r#"{"length":24,"include_digits":false,"include_symbols":false,"exclude_ambiguous":true}"#,
+        )
+        .unwrap();
+        let ptr = anahtar_generate_password_json(request.as_ptr());
+        let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().to_string();
+        unsafe { anahtar_string_free(ptr) };
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["ok"], true);
+        let password = value["data"]["password"].as_str().unwrap();
+        assert_eq!(password.len(), 24);
+        assert!(password.bytes().all(|byte| byte.is_ascii_alphabetic()));
+        assert!(password.bytes().all(|byte| !b"Il1Oo0".contains(&byte)));
+
+        let invalid = CString::new(
+            r#"{"length":7,"include_digits":true,"include_symbols":true,"exclude_ambiguous":false}"#,
+        )
+        .unwrap();
+        let invalid_ptr = anahtar_generate_password_json(invalid.as_ptr());
+        let invalid_json = unsafe { CStr::from_ptr(invalid_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(invalid_ptr) };
+        let invalid_value: serde_json::Value = serde_json::from_str(&invalid_json).unwrap();
+        assert_eq!(invalid_value["ok"], false);
+        assert_eq!(invalid_value["error"]["kind"], "generation_failed");
+        assert!(!invalid_json.contains("\"data\":{\"password\""));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import SwiftUI
+import AnahtarPasswordGenerator
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
@@ -239,7 +240,6 @@ struct UnlockView: View {
 
 struct CreateVaultSheet: View {
     @EnvironmentObject private var model: AppModel
-    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -255,18 +255,36 @@ struct CreateVaultSheet: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
             }
-            LabeledContent(L10n.text("create.password")) {
-                SecureField(L10n.text("create.password_placeholder"), text: $model.newVaultPassword)
-                    .focused($passwordFocused)
-            }
+            PasswordGeneratorField(
+                label: L10n.text("create.password"),
+                placeholder: L10n.text("create.password_placeholder"),
+                text: Binding(
+                    get: { model.newVaultPassword },
+                    set: { model.noteNewVaultPasswordEdited($0) }
+                ),
+                draft: $model.newVaultPasswordDraft,
+                options: Binding(
+                    get: { model.passwordGeneratorOptions },
+                    set: { model.setPasswordGeneratorOptions($0) }
+                ),
+                generate: model.generateNewVaultPassword,
+                copy: model.copyNewVaultPasswordCandidate
+            )
             LabeledContent(L10n.text("create.confirm")) {
-                SecureField(L10n.text("create.confirm_placeholder"), text: $model.newVaultPasswordConfirmation)
-                    .onSubmit { model.createVault() }
+                SecureField(L10n.text("create.confirm_placeholder"), text: Binding(
+                    get: { model.newVaultPasswordConfirmation },
+                    set: { model.noteNewVaultPasswordConfirmationEdited($0) }
+                ))
+                .onSubmit { model.createVault() }
             }
 
             Text(L10n.text("create.recovery_warning"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if model.newVaultUsedGenerator {
+                Toggle(L10n.text("create.recovery_acknowledgment"), isOn: $model.newVaultRecoveryAcknowledged)
+                    .toggleStyle(.checkbox)
+            }
 
             if let error = model.newVaultError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -280,14 +298,17 @@ struct CreateVaultSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.text("create.action")) { model.createVault() }
                     .keyboardShortcut(.return, modifiers: [])
-                    .disabled(model.newVaultPassword.isEmpty || model.newVaultPasswordConfirmation.isEmpty)
+                    .disabled(
+                        model.newVaultPassword.isEmpty
+                            || model.newVaultPasswordConfirmation.isEmpty
+                            || (model.newVaultUsedGenerator && !model.newVaultRecoveryAcknowledged)
+                    )
             }
         }
         .textFieldStyle(.roundedBorder)
         .padding(24)
         .frame(width: 600)
         .interactiveDismissDisabled()
-        .onAppear { passwordFocused = true }
     }
 }
 
@@ -498,6 +519,119 @@ struct EntryListView: View {
     }
 }
 
+private struct PasswordGeneratorField: View {
+    let label: String
+    let placeholder: String
+    @Binding var text: String
+    @Binding var draft: PasswordDraftState
+    @Binding var options: PasswordGeneratorOptions
+    let generate: () -> Void
+    let copy: () -> Void
+    @State private var showOptions = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent(label) {
+                HStack(spacing: 8) {
+                    if draft.isRevealed {
+                        TextField(placeholder, text: $text)
+                    } else {
+                        SecureField(placeholder, text: $text)
+                    }
+                    Button(draft.isRevealed ? L10n.text("password.hide") : L10n.text("password.show")) {
+                        draft.toggleReveal()
+                    }
+                    .disabled(text.isEmpty)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button(
+                    draft.generatedOptions == nil
+                        ? L10n.text("password.generate")
+                        : L10n.text("password.generate_again")
+                ) {
+                    generate()
+                }
+                Button(L10n.text("password.copy")) {
+                    copy()
+                }
+                .disabled(text.isEmpty)
+                Button(L10n.text("password.options")) {
+                    showOptions = true
+                }
+                .popover(isPresented: $showOptions, arrowEdge: .bottom) {
+                    PasswordGeneratorOptionsView(options: $options)
+                        .padding(16)
+                        .frame(width: 290)
+                }
+            }
+            .buttonStyle(.borderless)
+
+            if let generatedOptions = draft.generatedOptions {
+                Text(generatedSummary(generatedOptions))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(nextSummary(options))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = draft.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func generatedSummary(_ options: PasswordGeneratorOptions) -> String {
+        L10n.format("password.generated_summary", options.length)
+    }
+
+    private func nextSummary(_ options: PasswordGeneratorOptions) -> String {
+        L10n.format("password.next_summary", options.length)
+    }
+}
+
+private struct PasswordGeneratorOptionsView: View {
+    @Binding var options: PasswordGeneratorOptions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text("password.options_title"))
+                .font(.headline)
+            Stepper(
+                L10n.format("password.length", options.length),
+                value: optionBinding(\.length),
+                in: 12...64
+            )
+            Toggle(L10n.text("password.include_numbers"), isOn: optionBinding(\.includeDigits))
+            Toggle(L10n.text("password.include_symbols"), isOn: optionBinding(\.includeSymbols))
+            Toggle(L10n.text("password.exclude_ambiguous"), isOn: optionBinding(\.excludeAmbiguous))
+            if (12...14).contains(options.length) {
+                Text(L10n.text("password.short_note"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button(L10n.text("password.use_defaults")) {
+                options = .defaults
+            }
+        }
+    }
+
+    private func optionBinding<Value>(_ keyPath: WritableKeyPath<PasswordGeneratorOptions, Value>) -> Binding<Value> {
+        Binding(
+            get: { options[keyPath: keyPath] },
+            set: { newValue in
+                var updated = options
+                updated[keyPath: keyPath] = newValue
+                options = updated
+            }
+        )
+    }
+}
+
 struct AddEntrySheet: View {
     @EnvironmentObject private var model: AppModel
     @FocusState private var titleFocused: Bool
@@ -519,9 +653,21 @@ struct AddEntrySheet: View {
             LabeledContent(L10n.text("items.username")) {
                 TextField(L10n.text("items.username"), text: $model.newEntryUsername)
             }
-            LabeledContent(L10n.text("items.password")) {
-                SecureField(L10n.text("items.password"), text: $model.newEntryPassword)
-            }
+            PasswordGeneratorField(
+                label: L10n.text("items.password"),
+                placeholder: L10n.text("items.password"),
+                text: Binding(
+                    get: { model.newEntryPassword },
+                    set: { model.noteNewEntryPasswordEdited($0) }
+                ),
+                draft: $model.newEntryPasswordDraft,
+                options: Binding(
+                    get: { model.passwordGeneratorOptions },
+                    set: { model.setPasswordGeneratorOptions($0) }
+                ),
+                generate: model.generateNewEntryPassword,
+                copy: model.copyNewEntryPasswordCandidate
+            )
             LabeledContent(L10n.text("items.website")) {
                 TextField(L10n.text("items.website"), text: $model.newEntryURL)
             }
@@ -567,7 +713,21 @@ struct EditEntrySheet: View {
             TextField(L10n.text("items.folder"), text: $model.editEntryGroup)
             TextField(L10n.text("items.title"), text: $model.editEntryTitle)
             TextField(L10n.text("items.username"), text: $model.editEntryUsername)
-            SecureField(L10n.text("items.password"), text: $model.editEntryPassword)
+            PasswordGeneratorField(
+                label: L10n.text("items.password"),
+                placeholder: L10n.text("items.password"),
+                text: Binding(
+                    get: { model.editEntryPassword },
+                    set: { model.noteEditEntryPasswordEdited($0) }
+                ),
+                draft: $model.editEntryPasswordDraft,
+                options: Binding(
+                    get: { model.passwordGeneratorOptions },
+                    set: { model.setPasswordGeneratorOptions($0) }
+                ),
+                generate: model.generateEditEntryPassword,
+                copy: model.copyEditEntryPasswordCandidate
+            )
             TextField(L10n.text("items.website"), text: $model.editEntryURL)
             TextField(L10n.text("items.notes"), text: $model.editEntryNotes)
             HStack {

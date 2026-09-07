@@ -7,6 +7,7 @@ import AnahtarGlobalShortcut
 import AnahtarIdleLock
 import AnahtarDiagnostics
 import AnahtarEntryDestination
+import AnahtarPasswordGenerator
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -93,6 +94,10 @@ final class AppModel: ObservableObject {
     @Published var newVaultPassword = ""
     @Published var newVaultPasswordConfirmation = ""
     @Published var newVaultError: String?
+    @Published var newVaultPasswordDraft = PasswordDraftState()
+    @Published var newVaultConfirmationWasEdited = false
+    @Published var newVaultUsedGenerator = false
+    @Published var newVaultRecoveryAcknowledged = false
     @Published var searchQuery = ""
     @Published var searchFocusRequest = 0
     @Published var detailFocusRequest = 0
@@ -101,12 +106,14 @@ final class AppModel: ObservableObject {
     @Published var newEntryError: String?
     @Published var newEntryUsername = ""
     @Published var newEntryPassword = ""
+    @Published var newEntryPasswordDraft = PasswordDraftState()
     @Published var newEntryURL = ""
     @Published var newEntryNotes = ""
     @Published var editEntryGroup = ""
     @Published var editEntryTitle = ""
     @Published var editEntryUsername = ""
     @Published var editEntryPassword = ""
+    @Published var editEntryPasswordDraft = PasswordDraftState()
     @Published var editEntryURL = ""
     @Published var editEntryNotes = ""
     @Published var auditFindings: [AuditFinding] = []
@@ -117,6 +124,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var idleLockStatus: String?
     @Published private(set) var autoLockInterval = SecurityIntervalPreferences.loadAutoLock()
     @Published private(set) var clipboardClearInterval = SecurityIntervalPreferences.loadClipboardClear()
+    @Published private(set) var passwordGeneratorOptions = PasswordGeneratorPreferences.load()
 
     private static let trashGroupPath = "Trash"
     private static let recentVaultsKey = "AnahtarRecentVaults"
@@ -286,6 +294,119 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func setPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
+        guard options.isValidForUI else { return }
+        PasswordGeneratorPreferences.save(options)
+        passwordGeneratorOptions = options
+    }
+
+    func noteNewEntryPasswordEdited(_ value: String) {
+        newEntryPassword = value
+        newEntryPasswordDraft.userEdited(hasValue: !value.isEmpty)
+    }
+
+    func noteEditEntryPasswordEdited(_ value: String) {
+        editEntryPassword = value
+        editEntryPasswordDraft.userEdited(hasValue: !value.isEmpty)
+    }
+
+    func noteNewVaultPasswordEdited(_ value: String) {
+        newVaultPassword = value
+        newVaultPasswordDraft.userEdited(hasValue: !value.isEmpty)
+        newVaultRecoveryAcknowledged = false
+    }
+
+    func noteNewVaultPasswordConfirmationEdited(_ value: String) {
+        newVaultPasswordConfirmation = value
+        newVaultConfirmationWasEdited = !value.isEmpty
+        newVaultRecoveryAcknowledged = false
+    }
+
+    func generateNewEntryPassword() {
+        guard confirmPasswordReplacementIfNeeded(newEntryPasswordDraft) else { return }
+        generatePassword { [weak self] generated, options in
+            self?.newEntryPassword = generated
+            self?.newEntryPasswordDraft.generated(with: options)
+        } onFailure: { [weak self] message in
+            self?.newEntryPasswordDraft.failed(with: message)
+        }
+    }
+
+    func generateEditEntryPassword() {
+        guard confirmPasswordReplacementIfNeeded(editEntryPasswordDraft) else { return }
+        generatePassword { [weak self] generated, options in
+            self?.editEntryPassword = generated
+            self?.editEntryPasswordDraft.generated(with: options)
+        } onFailure: { [weak self] message in
+            self?.editEntryPasswordDraft.failed(with: message)
+        }
+    }
+
+    func generateNewVaultPassword() {
+        let needsReplacementConfirmation = newVaultPasswordDraft.requiresReplacementConfirmation
+            || newVaultConfirmationWasEdited
+        if needsReplacementConfirmation, !confirm(
+            title: L10n.text("password.replace_title"),
+            message: L10n.text("password.replace_message")
+        ) {
+            return
+        }
+        generatePassword { [weak self] generated, options in
+            guard let self else { return }
+            self.newVaultPassword = generated
+            self.newVaultPasswordConfirmation = generated
+            self.newVaultPasswordDraft.generated(with: options)
+            self.newVaultConfirmationWasEdited = false
+            self.newVaultUsedGenerator = true
+            self.newVaultRecoveryAcknowledged = false
+        } onFailure: { [weak self] message in
+            self?.newVaultPasswordDraft.failed(with: message)
+        }
+    }
+
+    func copyNewEntryPasswordCandidate() {
+        copyDraftPassword(newEntryPassword)
+    }
+
+    func copyEditEntryPasswordCandidate() {
+        copyDraftPassword(editEntryPassword)
+    }
+
+    func copyNewVaultPasswordCandidate() {
+        copyDraftPassword(newVaultPassword)
+    }
+
+    private func copyDraftPassword(_ value: String) {
+        guard !value.isEmpty else { return }
+        copyWithOwnedClear(value, label: L10n.text("copy.password"))
+    }
+
+    private func generatePassword(
+        onSuccess: (String, PasswordGeneratorOptions) -> Void,
+        onFailure: (String) -> Void
+    ) {
+        let options = passwordGeneratorOptions
+        do {
+            let generated = try backend.generatePassword(PasswordGeneratorFfiRequest(
+                length: options.length,
+                include_digits: options.includeDigits,
+                include_symbols: options.includeSymbols,
+                exclude_ambiguous: options.excludeAmbiguous
+            ))
+            onSuccess(generated.password, options)
+        } catch {
+            onFailure(error.localizedDescription)
+        }
+    }
+
+    private func confirmPasswordReplacementIfNeeded(_ draft: PasswordDraftState) -> Bool {
+        guard draft.requiresReplacementConfirmation else { return true }
+        return confirm(
+            title: L10n.text("password.replace_title"),
+            message: L10n.text("password.replace_message")
+        )
+    }
+
     private func startIdleLockMonitor() {
         stopIdleLockMonitor()
         guard effectiveIdleLockPolicy != nil else {
@@ -412,6 +533,7 @@ final class AppModel: ObservableObject {
         newEntryURL = ""
         newEntryNotes = ""
         newEntryError = nil
+        newEntryPasswordDraft.clear()
         showAddEntrySheet = true
     }
 
@@ -463,6 +585,7 @@ final class AppModel: ObservableObject {
         newEntryURL = ""
         newEntryNotes = ""
         newEntryError = nil
+        newEntryPasswordDraft.clear()
     }
 
     func deleteSelectedEntry() {
@@ -605,6 +728,7 @@ final class AppModel: ObservableObject {
         editEntryTitle = detail.title ?? ""
         editEntryUsername = detail.username ?? ""
         editEntryPassword = ""
+        editEntryPasswordDraft.clear()
         editEntryURL = detail.url ?? ""
         editEntryNotes = detail.notes ?? ""
         showEditEntrySheet = true
@@ -666,6 +790,7 @@ final class AppModel: ObservableObject {
         editEntryTitle = ""
         editEntryUsername = ""
         editEntryPassword = ""
+        editEntryPasswordDraft.clear()
         editEntryURL = ""
         editEntryNotes = ""
     }
@@ -724,6 +849,10 @@ final class AppModel: ObservableObject {
         newVaultPassword = ""
         newVaultPasswordConfirmation = ""
         newVaultError = nil
+        newVaultPasswordDraft.clear()
+        newVaultConfirmationWasEdited = false
+        newVaultUsedGenerator = false
+        newVaultRecoveryAcknowledged = false
         showCreateVaultSheet = true
     }
 
@@ -733,6 +862,10 @@ final class AppModel: ObservableObject {
         newVaultPassword = ""
         newVaultPasswordConfirmation = ""
         newVaultError = nil
+        newVaultPasswordDraft.clear()
+        newVaultConfirmationWasEdited = false
+        newVaultUsedGenerator = false
+        newVaultRecoveryAcknowledged = false
     }
 
     func createVault() {
@@ -747,6 +880,10 @@ final class AppModel: ObservableObject {
         }
         guard newVaultPassword == newVaultPasswordConfirmation else {
             newVaultError = L10n.text("create.error.mismatch")
+            return
+        }
+        guard !newVaultUsedGenerator || newVaultRecoveryAcknowledged else {
+            newVaultError = L10n.text("create.error.recovery_acknowledgment")
             return
         }
         let path = newVaultPath

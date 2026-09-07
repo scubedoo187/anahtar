@@ -42,6 +42,8 @@
 "create.confirm" = "암호 확인";
 "create.confirm_placeholder" = "같은 암호를 다시 입력하세요";
 "create.recovery_warning" = "Anahtar는 이 암호를 복구할 수 없습니다. 별도의 안전한 장소에 보관하세요.";
+"create.recovery_acknowledgment" = "이 보관함 암호를 안전한 곳에 보관했습니다. Anahtar는 이 암호를 복구할 수 없습니다.";
+"create.error.recovery_acknowledgment" = "생성한 보관함 암호를 안전한 곳에 보관했는지 확인하세요.";
 "create.action" = "보관함 만들기";
 "create.panel_title" = "암호 보관함 만들기";
 "create.panel_continue" = "계속";
@@ -85,6 +87,24 @@
 "items.moved_to_trash" = "항목을 휴지통으로 옮겼습니다.";
 "items.select_title" = "항목 선택";
 "items.select_subtitle" = "세부 정보를 보려면 항목을 선택하세요.";
+
+"password.generate" = "안전한 암호 생성";
+"password.generate_again" = "다시 생성";
+"password.show" = "보기";
+"password.hide" = "가리기";
+"password.copy" = "복사";
+"password.options" = "옵션…";
+"password.options_title" = "암호 옵션";
+"password.length" = "길이: %d";
+"password.include_numbers" = "숫자 포함";
+"password.include_symbols" = "기호 포함";
+"password.exclude_ambiguous" = "비슷하게 보이는 문자 제외";
+"password.use_defaults" = "기본값 사용";
+"password.next_summary" = "다음 암호: 무작위 문자 %d개";
+"password.generated_summary" = "생성됨: 무작위 문자 %d개";
+"password.short_note" = "Anahtar의 기본값 32자보다 짧습니다.";
+"password.replace_title" = "암호를 바꿀까요?";
+"password.replace_message" = "입력한 암호를 새로 생성한 암호로 바꿀까요?";
 
 "detail.title" = "세부 정보";
 "detail.edit" = "항목 편집";
@@ -203,6 +223,7 @@
 
 "error.shortcut_unavailable" = "키보드 단축키를 설정하지 못했습니다. 앱을 다시 시작한 후 시도하세요.";
 "error.unlock" = "보관함을 열지 못했습니다. 암호, 키 파일, 선택한 파일을 확인하세요.";
+"error.password_generation" = "암호를 생성하지 못했습니다. 다시 시도하세요.";
 "error.create" = "보관함을 만들지 못했습니다. 다른 위치나 파일 이름으로 시도하세요.";
 "error.read" = "항목을 읽지 못했습니다. 보관함을 잠갔다가 다시 연 후 시도하세요.";
 "error.write" = "변경 사항을 저장하지 못했습니다. 보관함을 다시 연 후 시도하세요.";

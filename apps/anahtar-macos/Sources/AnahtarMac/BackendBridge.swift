@@ -3,6 +3,9 @@ import Foundation
 @_silgen_name("anahtar_backend_status_json")
 private func anahtar_backend_status_json() -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("anahtar_generate_password_json")
+private func anahtar_generate_password_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("anahtar_create_vault_json")
 private func anahtar_create_vault_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
@@ -76,6 +79,18 @@ struct VaultRequest: Codable {
 struct CreateVaultRequest: Codable {
     let path: String
     let password: String
+}
+
+struct PasswordGeneratorFfiRequest: Encodable {
+    let length: Int
+    let include_digits: Bool
+    let include_symbols: Bool
+    let exclude_ambiguous: Bool
+}
+
+struct GeneratedPassword: Decodable {
+    let password: String
+    let length: Int
 }
 
 struct VaultSnapshot: Decodable {
@@ -328,6 +343,7 @@ enum BackendBridgeError: LocalizedError {
         case .backend(let error):
             switch error.kind {
             case "unlock_failed": return L10n.text("error.unlock")
+            case "generation_failed": return L10n.text("error.password_generation")
             case "create_failed": return L10n.text("error.create")
             case "read_failed": return L10n.text("error.read")
             case "write_failed": return L10n.text("error.write")
@@ -349,6 +365,10 @@ final class BackendBridge {
 
     func backendStatus() throws -> BackendStatus {
         try decodeResponse(anahtar_backend_status_json())
+    }
+
+    func generatePassword(_ request: PasswordGeneratorFfiRequest) throws -> GeneratedPassword {
+        try call(request, anahtar_generate_password_json)
     }
 
     func createVault(_ request: CreateVaultRequest) throws -> VaultSnapshot {
