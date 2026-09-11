@@ -64,6 +64,14 @@ struct AnahtarSettingsView: View {
                         .foregroundStyle(.red)
                 }
 
+                Toggle(L10n.text("settings.minimize_after_password_copy"), isOn: Binding(
+                    get: { model.minimizeAfterPasswordCopy },
+                    set: { model.setMinimizeAfterPasswordCopy($0) }
+                ))
+                Text(L10n.text("settings.minimize_after_password_copy_note"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Text(L10n.text("settings.immediate"))
                     .font(.caption)
                     .foregroundStyle(.secondary)

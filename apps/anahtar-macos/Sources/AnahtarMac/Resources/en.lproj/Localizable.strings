@@ -167,6 +167,8 @@
 "settings.auto_lock" = "Lock after inactivity";
 "settings.auto_lock_warning" = "Anahtar will stay open until you lock it or quit the app.";
 "settings.clear_clipboard" = "Clear clipboard after copying";
+"settings.minimize_after_password_copy" = "Minimize Anahtar after copying a password";
+"settings.minimize_after_password_copy_note" = "Applies only when you copy a saved item’s password.";
 "settings.clipboard_warning" = "Copied passwords will remain available to other apps until you replace or clear the clipboard.";
 "settings.immediate" = "Changes take effect immediately.";
 "settings.shortcut" = "Keyboard Shortcut";

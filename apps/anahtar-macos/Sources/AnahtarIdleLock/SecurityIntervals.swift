@@ -45,6 +45,7 @@ public enum ClipboardClearInterval: Int, CaseIterable, Codable, Identifiable, Se
 public enum SecurityIntervalPreferences {
     private static let autoLockKey = "AnahtarAutoLockIntervalSeconds"
     private static let clipboardClearKey = "AnahtarClipboardClearIntervalSeconds"
+    private static let minimizeAfterPasswordCopyKey = "AnahtarMinimizeAfterPasswordCopy"
 
     public static func loadAutoLock(from defaults: UserDefaults = .standard) -> AutoLockInterval {
         guard defaults.object(forKey: autoLockKey) != nil,
@@ -70,5 +71,13 @@ public enum SecurityIntervalPreferences {
 
     public static func saveClipboardClear(_ value: ClipboardClearInterval, to defaults: UserDefaults = .standard) {
         defaults.set(value.rawValue, forKey: clipboardClearKey)
+    }
+
+    public static func loadMinimizeAfterPasswordCopy(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: minimizeAfterPasswordCopyKey)
+    }
+
+    public static func saveMinimizeAfterPasswordCopy(_ value: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: minimizeAfterPasswordCopyKey)
     }
 }

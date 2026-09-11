@@ -63,10 +63,13 @@ struct AnahtarIdleLockHarness {
         defer { defaults.removePersistentDomain(forName: suite) }
         try expect(SecurityIntervalPreferences.loadAutoLock(from: defaults) == .fiveMinutes, "missing auto-lock preference did not default")
         try expect(SecurityIntervalPreferences.loadClipboardClear(from: defaults) == .thirtySeconds, "missing clipboard preference did not default")
+        try expect(!SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy(from: defaults), "missing minimize-after-copy preference did not default off")
         SecurityIntervalPreferences.saveAutoLock(.never, to: defaults)
         SecurityIntervalPreferences.saveClipboardClear(.never, to: defaults)
+        SecurityIntervalPreferences.saveMinimizeAfterPasswordCopy(true, to: defaults)
         try expect(SecurityIntervalPreferences.loadAutoLock(from: defaults) == .never, "auto-lock Never did not persist")
         try expect(SecurityIntervalPreferences.loadClipboardClear(from: defaults) == .never, "clipboard Never did not persist")
+        try expect(SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy(from: defaults), "minimize-after-copy did not persist")
         defaults.set(123, forKey: "AnahtarAutoLockIntervalSeconds")
         defaults.set(123, forKey: "AnahtarClipboardClearIntervalSeconds")
         try expect(SecurityIntervalPreferences.loadAutoLock(from: defaults) == .fiveMinutes, "invalid auto-lock preference did not fail safe")

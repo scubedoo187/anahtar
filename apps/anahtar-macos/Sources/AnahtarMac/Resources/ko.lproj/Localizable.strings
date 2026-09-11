@@ -167,6 +167,8 @@
 "settings.auto_lock" = "사용하지 않을 때 잠그기";
 "settings.auto_lock_warning" = "직접 잠그거나 앱을 종료할 때까지 Anahtar가 열린 상태로 유지됩니다.";
 "settings.clear_clipboard" = "복사 후 클립보드 지우기";
+"settings.minimize_after_password_copy" = "암호를 복사한 뒤 Anahtar 최소화";
+"settings.minimize_after_password_copy_note" = "저장된 항목의 암호를 복사할 때만 적용됩니다.";
 "settings.clipboard_warning" = "다른 내용으로 바꾸거나 직접 지울 때까지 복사한 암호를 다른 앱에서 사용할 수 있습니다.";
 "settings.immediate" = "변경 사항은 즉시 적용됩니다.";
 "settings.shortcut" = "키보드 단축키";

@@ -126,6 +126,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var idleLockStatus: String?
     @Published private(set) var autoLockInterval = SecurityIntervalPreferences.loadAutoLock()
     @Published private(set) var clipboardClearInterval = SecurityIntervalPreferences.loadClipboardClear()
+    @Published private(set) var minimizeAfterPasswordCopy = SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy()
     @Published private(set) var passwordGeneratorOptions = PasswordGeneratorPreferences.load()
 
     private static let trashGroupPath = "Trash"
@@ -294,6 +295,11 @@ final class AppModel: ObservableObject {
         } else {
             ownedClipboardValue = nil
         }
+    }
+
+    func setMinimizeAfterPasswordCopy(_ enabled: Bool) {
+        SecurityIntervalPreferences.saveMinimizeAfterPasswordCopy(enabled)
+        minimizeAfterPasswordCopy = enabled
     }
 
     func setPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
@@ -1050,6 +1056,7 @@ final class AppModel: ObservableObject {
             let detail = try backend.showEntry(request)
             guard let password = detail.password, !password.isEmpty else { return }
             copyWithOwnedClear(password, label: L10n.text("copy.password"))
+            minimizeAfterPasswordCopyIfEnabled()
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -1451,6 +1458,15 @@ final class AppModel: ObservableObject {
             statusMessage = L10n.format("status.refreshed", entries.count)
         } catch {
             statusMessage = error.localizedDescription
+        }
+    }
+
+    private func minimizeAfterPasswordCopyIfEnabled() {
+        guard minimizeAfterPasswordCopy else { return }
+        DispatchQueue.main.async {
+            let window = NSApp.mainWindow
+                ?? NSApp.windows.first(where: { $0.isKeyWindow && !($0 is NSPanel) })
+            window?.miniaturize(nil)
         }
     }
 
