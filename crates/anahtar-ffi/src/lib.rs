@@ -78,6 +78,7 @@ struct AddEntryInput {
     password: Option<String>,
     url: Option<String>,
     notes: Option<String>,
+    password_generator_options: Option<PasswordGeneratorOptions>,
 }
 
 impl From<AddEntryInput> for AddEntryRequest {
@@ -89,6 +90,7 @@ impl From<AddEntryInput> for AddEntryRequest {
             password: value.password,
             url: value.url,
             notes: value.notes,
+            password_generator_options: value.password_generator_options,
         }
     }
 }
@@ -100,6 +102,7 @@ struct EditEntryInput {
     password: Option<String>,
     url: Option<String>,
     notes: Option<String>,
+    password_generator_options: Option<PasswordGeneratorOptions>,
 }
 
 impl From<EditEntryInput> for EditEntryRequest {
@@ -110,6 +113,7 @@ impl From<EditEntryInput> for EditEntryRequest {
             password: value.password,
             url: value.url,
             notes: value.notes,
+            password_generator_options: value.password_generator_options,
         }
     }
 }
@@ -727,6 +731,49 @@ mod tests {
         assert!(value["data"]["passkeys"].as_array().unwrap().is_empty());
         assert!(value["data"]["groups"].as_array().unwrap().len() >= 3);
         assert!(!json.contains("ffi-create-password"));
+    }
+
+    #[test]
+    fn entry_rule_round_trips_without_becoming_a_custom_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("rule-source.kdbx");
+        std::fs::copy(test_vault_path(), &source).unwrap();
+        let add_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null,"entry":{{"group_path":"General/Web","title":"FFI Rule","username":null,"password":"ffi-rule-password","url":null,"notes":null,"password_generator_options":{{"length":24,"include_digits":false,"include_symbols":true,"exclude_ambiguous":true}}}},"backup_dir":null,"no_backup":true}}"#,
+            source.display()
+        ))
+        .unwrap();
+        let add_ptr = anahtar_add_entry_json(add_request.as_ptr());
+        let add_json = unsafe { CStr::from_ptr(add_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(add_ptr) };
+        let add_value: serde_json::Value = serde_json::from_str(&add_json).unwrap();
+        assert_eq!(add_value["ok"], true);
+        let id = add_value["data"]["changed_entry_id"].as_str().unwrap();
+
+        let show_request = CString::new(format!(
+            r#"{{"path":"{}","password":"testpass","key_file":null,"selector_kind":"id","selector_value":"{}","reveal_password":false}}"#,
+            source.display(), id
+        ))
+        .unwrap();
+        let show_ptr = anahtar_show_entry_json(show_request.as_ptr());
+        let show_json = unsafe { CStr::from_ptr(show_ptr) }
+            .to_string_lossy()
+            .to_string();
+        unsafe { anahtar_string_free(show_ptr) };
+        let show_value: serde_json::Value = serde_json::from_str(&show_json).unwrap();
+        assert_eq!(show_value["ok"], true);
+        assert_eq!(
+            show_value["data"]["password_generator_options"]["length"],
+            24
+        );
+        assert!(show_value["data"]["custom_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field["key"] != "Anahtar.PasswordGenerator.Rule"));
+        assert!(!show_json.contains("ffi-rule-password"));
     }
 
     #[test]

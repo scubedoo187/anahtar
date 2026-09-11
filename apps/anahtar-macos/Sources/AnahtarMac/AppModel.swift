@@ -107,6 +107,7 @@ final class AppModel: ObservableObject {
     @Published var newEntryUsername = ""
     @Published var newEntryPassword = ""
     @Published var newEntryPasswordDraft = PasswordDraftState()
+    @Published var newEntryPasswordGeneratorOptions = PasswordGeneratorOptions.defaults
     @Published var newEntryURL = ""
     @Published var newEntryNotes = ""
     @Published var editEntryGroup = ""
@@ -114,6 +115,7 @@ final class AppModel: ObservableObject {
     @Published var editEntryUsername = ""
     @Published var editEntryPassword = ""
     @Published var editEntryPasswordDraft = PasswordDraftState()
+    @Published var editEntryPasswordGeneratorOptions = PasswordGeneratorOptions.defaults
     @Published var editEntryURL = ""
     @Published var editEntryNotes = ""
     @Published var auditFindings: [AuditFinding] = []
@@ -300,6 +302,16 @@ final class AppModel: ObservableObject {
         passwordGeneratorOptions = options
     }
 
+    func setNewEntryPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
+        guard options.isValidForUI else { return }
+        newEntryPasswordGeneratorOptions = options
+    }
+
+    func setEditEntryPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
+        guard options.isValidForUI else { return }
+        editEntryPasswordGeneratorOptions = options
+    }
+
     func noteNewEntryPasswordEdited(_ value: String) {
         newEntryPassword = value
         newEntryPasswordDraft.userEdited(hasValue: !value.isEmpty)
@@ -324,7 +336,7 @@ final class AppModel: ObservableObject {
 
     func generateNewEntryPassword() {
         guard confirmPasswordReplacementIfNeeded(newEntryPasswordDraft) else { return }
-        generatePassword { [weak self] generated, options in
+        generatePassword(options: newEntryPasswordGeneratorOptions) { [weak self] generated, options in
             self?.newEntryPassword = generated
             self?.newEntryPasswordDraft.generated(with: options)
         } onFailure: { [weak self] message in
@@ -334,7 +346,7 @@ final class AppModel: ObservableObject {
 
     func generateEditEntryPassword() {
         guard confirmPasswordReplacementIfNeeded(editEntryPasswordDraft) else { return }
-        generatePassword { [weak self] generated, options in
+        generatePassword(options: editEntryPasswordGeneratorOptions) { [weak self] generated, options in
             self?.editEntryPassword = generated
             self?.editEntryPasswordDraft.generated(with: options)
         } onFailure: { [weak self] message in
@@ -351,7 +363,7 @@ final class AppModel: ObservableObject {
         ) {
             return
         }
-        generatePassword { [weak self] generated, options in
+        generatePassword(options: passwordGeneratorOptions) { [weak self] generated, options in
             guard let self else { return }
             self.newVaultPassword = generated
             self.newVaultPasswordConfirmation = generated
@@ -382,10 +394,10 @@ final class AppModel: ObservableObject {
     }
 
     private func generatePassword(
+        options: PasswordGeneratorOptions,
         onSuccess: (String, PasswordGeneratorOptions) -> Void,
         onFailure: (String) -> Void
     ) {
-        let options = passwordGeneratorOptions
         do {
             let generated = try backend.generatePassword(PasswordGeneratorFfiRequest(
                 length: options.length,
@@ -534,6 +546,7 @@ final class AppModel: ObservableObject {
         newEntryNotes = ""
         newEntryError = nil
         newEntryPasswordDraft.clear()
+        newEntryPasswordGeneratorOptions = passwordGeneratorOptions
         showAddEntrySheet = true
     }
 
@@ -557,7 +570,8 @@ final class AppModel: ObservableObject {
                     username: emptyToNil(newEntryUsername),
                     password: newEntryPassword.isEmpty ? nil : newEntryPassword,
                     url: emptyToNil(newEntryURL),
-                    notes: emptyToNil(newEntryNotes)
+                    notes: emptyToNil(newEntryNotes),
+                    password_generator_options: newEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions)
                 ),
                 backup_dir: nil,
                 no_backup: true
@@ -586,6 +600,7 @@ final class AppModel: ObservableObject {
         newEntryNotes = ""
         newEntryError = nil
         newEntryPasswordDraft.clear()
+        newEntryPasswordGeneratorOptions = .defaults
     }
 
     func deleteSelectedEntry() {
@@ -729,6 +744,7 @@ final class AppModel: ObservableObject {
         editEntryUsername = detail.username ?? ""
         editEntryPassword = ""
         editEntryPasswordDraft.clear()
+        editEntryPasswordGeneratorOptions = passwordGeneratorOptions(from: detail.password_generator_options) ?? passwordGeneratorOptions
         editEntryURL = detail.url ?? ""
         editEntryNotes = detail.notes ?? ""
         showEditEntrySheet = true
@@ -753,7 +769,8 @@ final class AppModel: ObservableObject {
                     username: emptyToNil(editEntryUsername),
                     password: editEntryPassword.isEmpty ? nil : editEntryPassword,
                     url: emptyToNil(editEntryURL),
-                    notes: emptyToNil(editEntryNotes)
+                    notes: emptyToNil(editEntryNotes),
+                    password_generator_options: editEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions)
                 ),
                 backup_dir: nil,
                 no_backup: true
@@ -791,6 +808,7 @@ final class AppModel: ObservableObject {
         editEntryUsername = ""
         editEntryPassword = ""
         editEntryPasswordDraft.clear()
+        editEntryPasswordGeneratorOptions = .defaults
         editEntryURL = ""
         editEntryNotes = ""
     }
@@ -1528,6 +1546,26 @@ final class AppModel: ObservableObject {
     private func optionalKeyFilePath() -> String? {
         let trimmed = keyFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func passwordGeneratorFfiOptions(_ options: PasswordGeneratorOptions) -> PasswordGeneratorFfiOptions {
+        PasswordGeneratorFfiOptions(
+            length: options.length,
+            include_digits: options.includeDigits,
+            include_symbols: options.includeSymbols,
+            exclude_ambiguous: options.excludeAmbiguous
+        )
+    }
+
+    private func passwordGeneratorOptions(from options: PasswordGeneratorFfiOptions?) -> PasswordGeneratorOptions? {
+        guard let options else { return nil }
+        let converted = PasswordGeneratorOptions(
+            length: options.length,
+            includeDigits: options.include_digits,
+            includeSymbols: options.include_symbols,
+            excludeAmbiguous: options.exclude_ambiguous
+        )
+        return converted.isValidForUI ? converted : nil
     }
 
     private var rootGroupPath: String? {

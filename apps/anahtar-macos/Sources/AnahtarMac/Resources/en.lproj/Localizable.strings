@@ -95,6 +95,8 @@
 "password.copy" = "Copy";
 "password.options" = "Options…";
 "password.options_title" = "Password Options";
+"password.item_rule_note" = "These settings are saved with this item when you generate a password.";
+"password.default_rule_note" = "These are Anahtar’s defaults for newly generated passwords.";
 "password.length" = "Length: %d";
 "password.include_numbers" = "Include numbers";
 "password.include_symbols" = "Include symbols";

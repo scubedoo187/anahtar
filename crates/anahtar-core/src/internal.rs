@@ -20,6 +20,7 @@ use std::{
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::passwords::{validate_password_generator_options, PasswordGeneratorOptions};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use p256::ecdsa::{signature::Signer, SigningKey, VerifyingKey};
 use rand::RngCore;
@@ -40,8 +41,18 @@ const PASSKEY_PUBLIC_KEY_FIELD: &str = "Anahtar.Passkey.PublicKey";
 const PASSKEY_PRIVATE_KEY_FIELD: &str = "Anahtar.Passkey.PrivateKey";
 const PASSKEY_SIGNATURE_COUNTER_FIELD: &str = "Anahtar.Passkey.SignatureCounter";
 const PASSKEY_DISCOVERABLE_FIELD: &str = "Anahtar.Passkey.Discoverable";
+const PASSWORD_GENERATOR_RULE_FIELD: &str = "Anahtar.PasswordGenerator.Rule";
+const PASSWORD_GENERATOR_RULE_SCHEMA_VERSION: u8 = 1;
 const PASSKEY_SUPPORTED_SCHEMA_VERSION: u16 = 1;
 const PASSKEY_ES256_ALGORITHM: i32 = -7;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordGeneratorRule {
+    schema_version: u8,
+    #[serde(flatten)]
+    options: PasswordGeneratorOptions,
+}
 
 #[derive(Debug, Error)]
 pub enum AnahtarError {
@@ -187,6 +198,7 @@ pub struct EntryDetail {
     pub has_totp: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    pub password_generator_options: Option<PasswordGeneratorOptions>,
     pub custom_fields: Vec<CustomField>,
 }
 
@@ -301,6 +313,7 @@ pub struct AddEntryRequest {
     pub password: Option<String>,
     pub url: Option<String>,
     pub notes: Option<String>,
+    pub password_generator_options: Option<PasswordGeneratorOptions>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -310,6 +323,7 @@ pub struct EditEntryRequest {
     pub password: Option<String>,
     pub url: Option<String>,
     pub notes: Option<String>,
+    pub password_generator_options: Option<PasswordGeneratorOptions>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -963,6 +977,12 @@ pub fn add_entry_save_as_with_credentials(
         if let Some(notes) = request.notes {
             entry.set_unprotected(fields::NOTES, notes);
         }
+        if let Some(generator_options) = request.password_generator_options {
+            entry.set_unprotected(
+                PASSWORD_GENERATOR_RULE_FIELD,
+                password_generator_rule_value(generator_options)?,
+            );
+        }
         entry.id().uuid().to_string()
     };
 
@@ -1222,6 +1242,12 @@ pub fn edit_entry_save_as_with_credentials(
         }
         if let Some(notes) = request.notes {
             entry.set_unprotected(fields::NOTES, notes);
+        }
+        if let Some(generator_options) = request.password_generator_options {
+            entry.set_unprotected(
+                PASSWORD_GENERATOR_RULE_FIELD,
+                password_generator_rule_value(generator_options)?,
+            );
         }
     }
 
@@ -2261,6 +2287,25 @@ fn validate_base64url_value(value: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
+fn password_generator_rule_value(options: PasswordGeneratorOptions) -> Result<String> {
+    validate_password_generator_options(options)?;
+    serde_json::to_string(&PasswordGeneratorRule {
+        schema_version: PASSWORD_GENERATOR_RULE_SCHEMA_VERSION,
+        options,
+    })
+    .map_err(|_| AnahtarError::InvalidPasswordGeneratorOptions("could not encode rule".into()))
+}
+
+fn password_generator_options_from_entry(entry: EntryRef<'_>) -> Option<PasswordGeneratorOptions> {
+    let value = entry.get(PASSWORD_GENERATOR_RULE_FIELD)?;
+    let rule = serde_json::from_str::<PasswordGeneratorRule>(value).ok()?;
+    if rule.schema_version != PASSWORD_GENERATOR_RULE_SCHEMA_VERSION {
+        return None;
+    }
+    validate_password_generator_options(rule.options).ok()?;
+    Some(rule.options)
+}
+
 fn detail_from_entry(
     entry: EntryRef<'_>,
     group_path: String,
@@ -2276,6 +2321,7 @@ fn detail_from_entry(
                 | fields::URL
                 | fields::NOTES
                 | PASSKEY_PRIVATE_KEY_FIELD
+                | PASSWORD_GENERATOR_RULE_FIELD
         ) {
             continue;
         }
@@ -2303,6 +2349,7 @@ fn detail_from_entry(
         password: reveal_password
             .then(|| entry.get_password().map(ToOwned::to_owned))
             .flatten(),
+        password_generator_options: password_generator_options_from_entry(entry),
         custom_fields,
     }
 }
@@ -2340,6 +2387,22 @@ mod tests {
         assert_eq!(code.code.len(), 6);
         assert!(code.code.chars().all(|c| c.is_ascii_digit()));
         assert_eq!(code.period_seconds, 30);
+    }
+
+    #[test]
+    fn malformed_password_generator_rule_is_hidden_and_ignored() {
+        let mut db = Database::new();
+        db.root_mut().add_entry().edit(|entry| {
+            entry.set_unprotected(fields::TITLE, "Malformed Rule");
+            entry.set_unprotected(PASSWORD_GENERATOR_RULE_FIELD, "not valid json");
+        });
+
+        let detail = show_entry(&db, "Malformed Rule", false).unwrap();
+        assert_eq!(detail.password_generator_options, None);
+        assert!(detail
+            .custom_fields
+            .iter()
+            .all(|field| field.key != PASSWORD_GENERATOR_RULE_FIELD));
     }
 
     #[test]
@@ -2942,6 +3005,7 @@ mod tests {
                     password: None,
                     url: None,
                     notes: None,
+                    password_generator_options: None,
                 },
             )
             .expect_err("add should reject same input/output before opening DB");
@@ -3235,6 +3299,7 @@ mod tests {
                             password: None,
                             url: None,
                             notes: None,
+                            password_generator_options: None,
                         },
                     )
                 },
@@ -3294,6 +3359,7 @@ mod tests {
                     password: Some("added-pass".to_string()),
                     url: Some("https://example.com/added".to_string()),
                     notes: Some("added notes".to_string()),
+                    password_generator_options: None,
                 },
             )
             .unwrap();
@@ -3309,6 +3375,139 @@ mod tests {
             assert_eq!(detail.username.as_deref(), Some("added-user"));
             assert_eq!(detail.password.as_deref(), Some("added-pass"));
             assert_eq!(detail.group_path, "Root/General/Web");
+        }
+    }
+
+    #[test]
+    fn add_entry_persists_generator_rule_without_exposing_internal_metadata() {
+        let input = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        assert!(input.exists(), "password generator fixture is required");
+        if input.exists() {
+            let dir = tempfile::tempdir().unwrap();
+            let output = dir.path().join("generated-rule.kdbx");
+            let generator_options = PasswordGeneratorOptions {
+                length: 24,
+                include_digits: false,
+                include_symbols: true,
+                exclude_ambiguous: true,
+            };
+            let report = add_entry_save_as(
+                input,
+                "testpass",
+                SaveAsOptions {
+                    output_path: output.clone(),
+                    force: false,
+                },
+                AddEntryRequest {
+                    group_path: "General/Web".to_string(),
+                    title: "Rule Test".to_string(),
+                    username: None,
+                    password: Some("rule-test-password".to_string()),
+                    url: Some("https://example.com".to_string()),
+                    notes: None,
+                    password_generator_options: Some(generator_options),
+                },
+            )
+            .unwrap();
+            let reopened = open_database(&output, "testpass").unwrap();
+            let detail = show_entry(
+                &reopened,
+                report.changed_entry_id.as_deref().unwrap(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(detail.password_generator_options, Some(generator_options));
+            assert!(detail
+                .custom_fields
+                .iter()
+                .all(|field| field.key != PASSWORD_GENERATOR_RULE_FIELD));
+        }
+    }
+
+    #[test]
+    fn edit_preserves_or_replaces_a_password_generator_rule_as_requested() {
+        let input = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        assert!(input.exists(), "password generator fixture is required");
+        if input.exists() {
+            let dir = tempfile::tempdir().unwrap();
+            let added = dir.path().join("rule-added.kdbx");
+            let original_options = PasswordGeneratorOptions {
+                length: 24,
+                include_digits: true,
+                include_symbols: false,
+                exclude_ambiguous: false,
+            };
+            let add_report = add_entry_save_as(
+                input,
+                "testpass",
+                SaveAsOptions {
+                    output_path: added.clone(),
+                    force: false,
+                },
+                AddEntryRequest {
+                    group_path: "General/Web".to_string(),
+                    title: "Preserved Rule".to_string(),
+                    username: None,
+                    password: Some("initial-rule-password".to_string()),
+                    url: None,
+                    notes: None,
+                    password_generator_options: Some(original_options),
+                },
+            )
+            .unwrap();
+            let entry_id = add_report.changed_entry_id.unwrap();
+            let preserved = dir.path().join("rule-preserved.kdbx");
+            edit_entry_save_as(
+                &added,
+                &entry_id,
+                "testpass",
+                SaveAsOptions {
+                    output_path: preserved.clone(),
+                    force: false,
+                },
+                EditEntryRequest {
+                    notes: Some("ordinary edit".to_string()),
+                    ..EditEntryRequest::default()
+                },
+            )
+            .unwrap();
+            let preserved_db = open_database(&preserved, "testpass").unwrap();
+            assert_eq!(
+                show_entry(&preserved_db, &entry_id, false)
+                    .unwrap()
+                    .password_generator_options,
+                Some(original_options)
+            );
+
+            let replacement_options = PasswordGeneratorOptions {
+                length: 48,
+                include_digits: false,
+                include_symbols: true,
+                exclude_ambiguous: true,
+            };
+            let replaced = dir.path().join("rule-replaced.kdbx");
+            edit_entry_save_as(
+                &preserved,
+                &entry_id,
+                "testpass",
+                SaveAsOptions {
+                    output_path: replaced.clone(),
+                    force: false,
+                },
+                EditEntryRequest {
+                    password: Some("replacement-rule-password".to_string()),
+                    password_generator_options: Some(replacement_options),
+                    ..EditEntryRequest::default()
+                },
+            )
+            .unwrap();
+            let replaced_db = open_database(&replaced, "testpass").unwrap();
+            assert_eq!(
+                show_entry(&replaced_db, &entry_id, false)
+                    .unwrap()
+                    .password_generator_options,
+                Some(replacement_options)
+            );
         }
     }
 
@@ -3332,6 +3531,7 @@ mod tests {
                     password: None,
                     url: None,
                     notes: None,
+                    password_generator_options: None,
                 },
             )
             .expect_err("missing group should fail");

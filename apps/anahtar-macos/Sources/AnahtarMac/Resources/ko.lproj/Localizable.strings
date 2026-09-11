@@ -95,6 +95,8 @@
 "password.copy" = "복사";
 "password.options" = "옵션…";
 "password.options_title" = "암호 옵션";
+"password.item_rule_note" = "암호를 생성하면 이 설정은 이 항목과 함께 저장됩니다.";
+"password.default_rule_note" = "Anahtar에서 새 암호를 생성할 때 쓰는 기본 설정입니다.";
 "password.length" = "길이: %d";
 "password.include_numbers" = "숫자 포함";
 "password.include_symbols" = "기호 포함";

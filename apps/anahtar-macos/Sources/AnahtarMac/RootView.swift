@@ -267,6 +267,7 @@ struct CreateVaultSheet: View {
                     get: { model.passwordGeneratorOptions },
                     set: { model.setPasswordGeneratorOptions($0) }
                 ),
+                scopeNote: L10n.text("password.default_rule_note"),
                 generate: model.generateNewVaultPassword,
                 copy: model.copyNewVaultPasswordCandidate
             )
@@ -525,6 +526,7 @@ private struct PasswordGeneratorField: View {
     @Binding var text: String
     @Binding var draft: PasswordDraftState
     @Binding var options: PasswordGeneratorOptions
+    let scopeNote: String
     let generate: () -> Void
     let copy: () -> Void
     @State private var showOptions = false
@@ -561,7 +563,7 @@ private struct PasswordGeneratorField: View {
                     showOptions = true
                 }
                 .popover(isPresented: $showOptions, arrowEdge: .bottom) {
-                    PasswordGeneratorOptionsView(options: $options)
+                    PasswordGeneratorOptionsView(options: $options, scopeNote: scopeNote)
                         .padding(16)
                         .frame(width: 290)
                 }
@@ -596,11 +598,15 @@ private struct PasswordGeneratorField: View {
 
 private struct PasswordGeneratorOptionsView: View {
     @Binding var options: PasswordGeneratorOptions
+    let scopeNote: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("password.options_title"))
                 .font(.headline)
+            Text(scopeNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Stepper(
                 L10n.format("password.length", options.length),
                 value: optionBinding(\.length),
@@ -662,9 +668,10 @@ struct AddEntrySheet: View {
                 ),
                 draft: $model.newEntryPasswordDraft,
                 options: Binding(
-                    get: { model.passwordGeneratorOptions },
-                    set: { model.setPasswordGeneratorOptions($0) }
+                    get: { model.newEntryPasswordGeneratorOptions },
+                    set: { model.setNewEntryPasswordGeneratorOptions($0) }
                 ),
+                scopeNote: L10n.text("password.item_rule_note"),
                 generate: model.generateNewEntryPassword,
                 copy: model.copyNewEntryPasswordCandidate
             )
@@ -722,9 +729,10 @@ struct EditEntrySheet: View {
                 ),
                 draft: $model.editEntryPasswordDraft,
                 options: Binding(
-                    get: { model.passwordGeneratorOptions },
-                    set: { model.setPasswordGeneratorOptions($0) }
+                    get: { model.editEntryPasswordGeneratorOptions },
+                    set: { model.setEditEntryPasswordGeneratorOptions($0) }
                 ),
+                scopeNote: L10n.text("password.item_rule_note"),
                 generate: model.generateEditEntryPassword,
                 copy: model.copyEditEntryPasswordCandidate
             )

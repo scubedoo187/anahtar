@@ -605,6 +605,7 @@ mod tests {
                 password: Some("app-service-password".to_string()),
                 url: Some("https://example.com".to_string()),
                 notes: None,
+                password_generator_options: None,
             },
             WriteMode::SaveAs {
                 output_path: output.clone(),
@@ -636,6 +637,7 @@ mod tests {
                 password: Some("no-backup-password".to_string()),
                 url: None,
                 notes: None,
+                password_generator_options: None,
             },
             WriteMode::InPlaceNoBackup,
         )

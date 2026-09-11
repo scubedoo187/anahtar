@@ -93,6 +93,13 @@ struct GeneratedPassword: Decodable {
     let length: Int
 }
 
+struct PasswordGeneratorFfiOptions: Codable {
+    let length: Int
+    let include_digits: Bool
+    let include_symbols: Bool
+    let exclude_ambiguous: Bool
+}
+
 struct VaultSnapshot: Decodable {
     let entries: [EntrySummary]
     let groups: [GroupSummary]
@@ -131,6 +138,7 @@ struct AddEntryInput: Codable {
     let password: String?
     let url: String?
     let notes: String?
+    let password_generator_options: PasswordGeneratorFfiOptions?
 }
 
 struct EditEntryInput: Codable {
@@ -139,6 +147,7 @@ struct EditEntryInput: Codable {
     let password: String?
     let url: String?
     let notes: String?
+    let password_generator_options: PasswordGeneratorFfiOptions?
 }
 
 struct AddEntryFfiRequest: Codable {
@@ -275,6 +284,7 @@ struct EntryDetail: Decodable, Identifiable {
     let notes: String?
     let has_totp: Bool
     let password: String?
+    let password_generator_options: PasswordGeneratorFfiOptions?
     let custom_fields: [CustomField]
 }
 

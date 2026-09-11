@@ -121,6 +121,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 password: entry_password,
                 url,
                 notes,
+                password_generator_options: None,
             };
             let report = if let Some(output) = output {
                 add_entry_save_as_with_credentials(
@@ -174,6 +175,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 password: entry_password,
                 url,
                 notes,
+                password_generator_options: None,
             };
             let report = if let Some(output) = output {
                 edit_entry_save_as_with_credentials(
