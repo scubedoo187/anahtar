@@ -20,12 +20,18 @@ let package = Package(
     ],
     products: [
         .executable(name: "Anahtar", targets: ["AnahtarMac"]),
-        .library(name: "AnahtarPasskeyXpcProtocol", targets: ["AnahtarPasskeyXpcProtocol"])
+        .library(name: "AnahtarPasskeyXpcProtocol", targets: ["AnahtarPasskeyXpcProtocol"]),
+        .library(name: "AnahtarCredentialProvider", targets: ["AnahtarCredentialProvider"])
     ],
     targets: [
         .target(
             name: "AnahtarPasskeyXpcProtocol",
             path: "Sources/AnahtarPasskeyXpcProtocol"
+        ),
+        .target(
+            name: "AnahtarCredentialProvider",
+            dependencies: ["AnahtarPasskeyXpcProtocol"],
+            path: "Sources/AnahtarCredentialProvider"
         ),
         .target(
             name: "AnahtarPasskeyIpcTransport",
@@ -64,6 +70,11 @@ let package = Package(
             linkerSettings: [
                 .unsafeFlags(["-L", "../../target/\(rustTarget)/release", "-lanahtar_ffi"])
             ]
+        ),
+        .executableTarget(
+            name: "AnahtarAutoFillContractHarness",
+            dependencies: ["AnahtarPasskeyXpcProtocol"],
+            path: "Tests/AnahtarAutoFillContractHarness"
         ),
         .executableTarget(
             name: "AnahtarPasskeyBrokerStateHarness",

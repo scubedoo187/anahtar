@@ -29,6 +29,19 @@ The local bundle is unsigned and intended for alpha smoke testing only. Producti
 
 A production XPC boundary requires a launchd-managed broker because an anonymous `NSXPCListenerEndpoint` cannot be serialized to a descriptor file. `AnahtarPasskeyXpcProtocol` currently contains only the shared bounded-data XPC contracts and an in-memory broker state machine; it does not start a broker or assert caller identities. Developer ID-dependent helper signing, LaunchAgent installation, and notarization are explicitly deferred. See `plans/passkey-xpc-production-boundary.md`.
 
+## Native macOS Password AutoFill slice
+
+`AnahtarCredentialProvider` is now a compile-checked, fail-closed `ASCredentialProviderViewController` target. Its shared `AutoFillBrokerContract` contains bounded list/provide messages; list metadata never contains a password. The extension is not embedded in the unsigned alpha `.app` and does not collect the master password. The production path remains blocked on the signed XPC broker and final extension signing identifiers.
+
+The extension bundle templates are in `credential-provider/`. Validate a future `.appex` with:
+
+```bash
+apps/anahtar-macos/scripts/check-credential-provider-bundle.sh \
+  /path/to/AnahtarCredentialProvider.appex
+```
+
+See `plans/macos-native-autofill-credential-provider.md` for the implementation sequence and Safari real-surface gates.
+
 Run the no-XCTest broker and local-IPC state harnesses with:
 
 ```bash

@@ -34,7 +34,9 @@ python3 scripts/check-localizations.py
 
 step "Swift release build and deterministic harnesses"
 ANAHTAR_RUST_TARGET="$RUST_TARGET" swift build --package-path apps/anahtar-macos -c release
+ANAHTAR_RUST_TARGET="$RUST_TARGET" swift build --package-path apps/anahtar-macos -c release --target AnahtarCredentialProvider
 for harness in \
+  AnahtarAutoFillContractHarness \
   AnahtarPasskeyBrokerStateHarness \
   AnahtarPasskeyIpcTransportHarness \
   AnahtarPasskeyApprovalLifecycleHarness \
@@ -59,7 +61,7 @@ for source in \
   apps/anahtar-browser-extension/test/https-rp/public/app.js; do
   node --check "$source"
 done
-for script in apps/anahtar-browser-extension/scripts/*.sh; do
+for script in apps/anahtar-browser-extension/scripts/*.sh apps/anahtar-macos/scripts/check-credential-provider-bundle.sh; do
   bash -n "$script"
 done
 prepared="$(mktemp -d)"
