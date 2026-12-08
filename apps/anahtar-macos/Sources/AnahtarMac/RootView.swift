@@ -52,29 +52,26 @@ struct RootView: View {
         NavigationSplitView {
             GroupListView()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 320)
-        } content: {
-            EntryListView()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
         } detail: {
-            EntryDetailView()
+            EntryListView()
         }
+        .background(
+            KeyEventMonitorView(active: true) { event, window in
+                model.mainWindow = window
+                return model.handleMainWindowKey(event, window: window)
+            }
+            .frame(width: 0, height: 0)
+        )
     }
 
 }
 
 
 
-private enum KeyCode {
-    static let `return`: UInt16 = 36
-    static let keypadEnter: UInt16 = 76
-    static let arrowUp: UInt16 = 126
-    static let arrowDown: UInt16 = 125
-}
-
-
 private struct KeyEventMonitorView: NSViewRepresentable {
     var active: Bool
-    let handler: (NSEvent) -> Bool
+    /// Called only for key events aimed at the window hosting this view.
+    let handler: (NSEvent, NSWindow) -> Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -85,6 +82,7 @@ private struct KeyEventMonitorView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.view = nsView
         context.coordinator.handler = handler
         context.coordinator.setActive(active)
     }
@@ -93,27 +91,25 @@ private struct KeyEventMonitorView: NSViewRepresentable {
         coordinator.setActive(false)
     }
 
+    @MainActor
     final class Coordinator {
-        var handler: ((NSEvent) -> Bool)?
+        var handler: ((NSEvent, NSWindow) -> Bool)?
+        weak var view: NSView?
         private var monitor: Any?
 
         func setActive(_ active: Bool) {
             if active, monitor == nil {
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self else { return event }
-                    if self.handler?(event) == true {
-                        return nil
+                    let consumed = MainActor.assumeIsolated { () -> Bool in
+                        guard let self, let window = self.view?.window, event.window === window else { return false }
+                        return self.handler?(event, window) == true
                     }
-                    return event
+                    return consumed ? nil : event
                 }
             } else if !active, let monitor {
                 NSEvent.removeMonitor(monitor)
                 self.monitor = nil
             }
-        }
-
-        deinit {
-            setActive(false)
         }
     }
 }
@@ -348,6 +344,12 @@ struct GroupListView: View {
                 }
             }
             .listStyle(.sidebar)
+            .simultaneousGesture(TapGesture().onEnded { model.focus = .groups })
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(model.focus == .groups ? Color.accentColor : Color.clear)
+                    .frame(width: 3)
+            }
         }
     }
 
@@ -366,7 +368,6 @@ struct GroupListView: View {
 struct EntryListView: View {
     @EnvironmentObject private var model: AppModel
     @FocusState private var searchFocused: Bool
-    @State private var listFocused = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -404,33 +405,29 @@ struct EntryListView: View {
             .buttonStyle(.borderless)
             .padding(8)
             Divider()
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.filteredEntries) { entry in
-                        entryRow(entry)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.filteredEntries) { entry in
+                            entryRow(entry).id(entry.id)
+                        }
                     }
                 }
-            }
-            .focusable(true)
-            .background(
-                KeyEventMonitorView(active: listFocused || searchFocused) { event in
-                    handleEntryKey(event)
+                .onChange(of: model.selectedEntryID) { id in
+                    if let id { proxy.scrollTo(id) }
                 }
-                .frame(width: 0, height: 0)
-            )
+            }
         }
-        .onAppear { listFocused = true }
-        .onChange(of: model.searchFocusRequest) { _ in
-            listFocused = false
-            searchFocused = true
+        .onAppear { searchFocused = model.focus == .search }
+        .onChange(of: model.focus) { focus in
+            searchFocused = focus == .search
         }
         .onChange(of: searchFocused) { focused in
             if focused {
-                listFocused = false
+                model.focus = .search
+            } else if model.focus == .search {
+                model.focus = .items
             }
-        }
-        .onChange(of: model.detailFocusRequest) { _ in
-            listFocused = false
         }
         .sheet(isPresented: $model.showAddEntrySheet) {
             AddEntrySheet()
@@ -442,47 +439,10 @@ struct EntryListView: View {
         }
     }
 
-    private func handleEntryKey(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
-        if searchFocused {
-            switch event.keyCode {
-            case KeyCode.arrowDown:
-                moveFocusFromSearchToList(delta: 1)
-                return true
-            case KeyCode.arrowUp:
-                moveFocusFromSearchToList(delta: -1)
-                return true
-            default:
-                return false
-            }
-        }
-        guard listFocused else { return false }
-        switch event.keyCode {
-        case KeyCode.arrowUp:
-            model.selectAdjacentEntry(delta: -1)
-            return true
-        case KeyCode.arrowDown:
-            model.selectAdjacentEntry(delta: 1)
-            return true
-        case KeyCode.return, KeyCode.keypadEnter:
-            model.openSelectedEntryDetail()
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func moveFocusFromSearchToList(delta: Int) {
-        searchFocused = false
-        listFocused = true
-        model.selectAdjacentEntry(delta: delta)
-    }
-
     private func entryRow(_ entry: EntrySummary) -> some View {
         VStack(spacing: 0) {
             Button {
                 model.selectEntry(entry.id)
-                listFocused = true
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.title ?? L10n.text("common.untitled"))
@@ -916,190 +876,7 @@ struct DetailAttributeRow<Actions: View>: View {
                 onFocus()
             }
             .onTapGesture(count: 2) { copy() }
-            .background(
-                KeyEventMonitorView(active: focused) { event in
-                    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
-                    switch event.keyCode {
-                    case KeyCode.return, KeyCode.keypadEnter:
-                        copy()
-                        return true
-                    default:
-                        return false
-                    }
-                }
-                .frame(width: 0, height: 0)
-            )
             Divider()
         }
-    }
-}
-
-struct EntryDetailView: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let detail = model.selectedDetail {
-                HStack {
-                    Text(detail.title ?? L10n.text("common.untitled"))
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                    Spacer()
-                    Button("✎") { model.prepareEditEntry() }
-                        .buttonStyle(.borderless)
-                        .help(L10n.text("detail.edit"))
-                        .accessibilityLabel(L10n.text("detail.edit"))
-                    Button("⌫") { model.deleteSelectedEntry() }
-                        .buttonStyle(.borderless)
-                        .help(L10n.text("detail.trash"))
-                        .accessibilityLabel(L10n.text("detail.trash"))
-                }
-                copyableDetailRow(L10n.text("detail.folder"), displayFolder(detail.group_path)) {
-                    copyToClipboard(displayFolder(detail.group_path), label: L10n.text("copy.folder"))
-                }
-                copyableDetailRow(L10n.text("detail.username"), detail.username ?? "") {
-                    model.copyUsername()
-                } actions: {
-                    inlineAction("⧉", L10n.text("detail.copy_username")) { model.copyUsername() }
-                        .disabled((detail.username ?? "").isEmpty)
-                }
-                copyableDetailRow(
-                    L10n.text("detail.password"),
-                    model.detailRevealed ? (detail.password ?? "") : L10n.text("detail.hidden")
-                ) {
-                    model.copyPassword()
-                } actions: {
-                    inlineAction("⧉", L10n.text("detail.copy_password")) { model.copyPassword() }
-                    inlineAction(
-                        model.detailRevealed ? "🙈" : "👁",
-                        model.detailRevealed ? L10n.text("detail.hide_password") : L10n.text("detail.show_password")
-                    ) {
-                        model.toggleRevealPassword()
-                    }
-                }
-                copyableDetailRow(L10n.text("detail.website"), detail.url ?? "") {
-                    model.copyURL()
-                } actions: {
-                    inlineAction("⧉", L10n.text("detail.copy_website")) { model.copyURL() }
-                        .disabled((detail.url ?? "").isEmpty)
-                }
-                copyableDetailRow(
-                    L10n.text("detail.verification_code"),
-                    detail.has_totp ? L10n.text("detail.code_available") : L10n.text("detail.no_code")
-                ) {
-                    model.copyTotp()
-                } actions: {
-                    inlineAction("⧉", L10n.text("detail.copy_code")) { model.copyTotp() }
-                        .disabled(!detail.has_totp)
-                }
-                copyableDetailRow(L10n.text("detail.notes"), detail.notes ?? "") {
-                    copyToClipboard(detail.notes ?? "", label: L10n.text("copy.notes"))
-                }
-                if !detail.custom_fields.isEmpty {
-                    Divider()
-                    Text(L10n.text("detail.additional_fields"))
-                        .font(.headline)
-                    ForEach(detail.custom_fields) { field in
-                        copyableDetailRow(field.key, field.value) { copyToClipboard(field.value, label: field.key) }
-                    }
-                }
-
-                let passkeys = model.selectedEntryPasskeys
-                if !passkeys.isEmpty {
-                    Divider()
-                    Text(L10n.text("browser_signin.title"))
-                        .font(.headline)
-                    Label(L10n.text("common.coming_soon"), systemImage: "clock")
-                        .fontWeight(.semibold)
-                    Text(L10n.text("browser_signin.coming_soon"))
-                        .foregroundStyle(.secondary)
-#if DEBUG || ANAHTAR_BROWSER_SIGNIN_PREVIEW
-                    DisclosureGroup(L10n.text("browser_signin.developer_preview")) {
-                        ForEach(passkeys) { passkey in
-                            VStack(alignment: .leading, spacing: 8) {
-                                detailRow(L10n.text("browser_signin.website"), passkey.rp_id)
-                                detailRow(L10n.text("browser_signin.account"), passkey.user_name)
-                                Button(L10n.text("browser_signin.approve")) {
-                                    model.preparePasskeyAssertion(for: passkey)
-                                }
-                                .disabled(!passkey.supported)
-                            }
-                            .padding(.vertical, 6)
-                        }
-                    }
-#endif
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Image(systemName: "key")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text(L10n.text("items.select_title"))
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                    Text(L10n.text("items.select_subtitle"))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-        }
-        .padding(16)
-        .navigationTitle(L10n.text("detail.title"))
-    }
-
-    private func displayFolder(_ path: String) -> String {
-        let displayed = path.replacingOccurrences(of: "^Root/?", with: "", options: .regularExpression)
-        return displayed.isEmpty ? "/" : displayed
-    }
-
-    private func copyableDetailRow(_ label: String, _ value: String, copy: @escaping () -> Void) -> some View {
-        copyableDetailRow(label, value, copy: copy) { EmptyView() }
-    }
-
-    private func copyableDetailRow<Actions: View>(
-        _ label: String,
-        _ value: String,
-        copy: @escaping () -> Void,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
-        DetailAttributeRow(label: label, value: value, copy: copy, onFocus: model.focusDetailAttribute, actions: actions)
-    }
-
-    private func copyToClipboard(_ value: String, label: String) {
-        guard !value.isEmpty else { return }
-        model.copyValue(value, label: label)
-    }
-
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        detailRow(label, value) { EmptyView() }
-    }
-
-    private func detailRow<Actions: View>(
-        _ label: String,
-        _ value: String,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(label)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 90, alignment: .leading)
-                Text(value)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 4) {
-                    actions()
-                }
-            }
-            .padding(.vertical, 5)
-            Divider()
-        }
-    }
-
-    private func inlineAction(_ title: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.borderless)
-            .help(help)
     }
 }

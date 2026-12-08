@@ -58,7 +58,14 @@ final class AppModel: ObservableObject {
     @Published var unlockPasswordFocusRequest = 0
     @Published var recentVaults: [RecentVault] = []
     @Published var unlocked = false
-    @Published var selectedGroupSelection = GroupSelection.allEntries
+    /// Moving the folder cursor filters items right away (N1); keep the item cursor inside the list.
+    @Published var selectedGroupSelection = GroupSelection.allEntries {
+        didSet {
+            guard selectedGroupSelection != oldValue else { return }
+            if let selectedEntryID, filteredEntries.contains(where: { $0.id == selectedEntryID }) { return }
+            selectedEntryID = filteredEntries.first?.id
+        }
+    }
     var selectedGroup: String? {
         get {
             if case let .group(path) = selectedGroupSelection {
@@ -105,8 +112,6 @@ final class AppModel: ObservableObject {
     @Published var newVaultUsedGenerator = false
     @Published var newVaultRecoveryAcknowledged = false
     @Published var searchQuery = ""
-    @Published var searchFocusRequest = 0
-    @Published var detailFocusRequest = 0
     @Published var newEntryGroup = "General/Web"
     @Published var newEntryTitle = ""
     @Published var newEntryError: String?
@@ -150,6 +155,7 @@ final class AppModel: ObservableObject {
     var sessionGeneration = 0
     /// Cursor per vault path, kept in memory for this app session so unlock returns to it (N4).
     var savedCursors: [String: SavedCursor] = [:]
+    var keyMatcher = KeySequenceMatcher()
     var entryDetails: [String: EntryDetail] = [:]
     var recycleBinPath: String?
     var vaultFingerprint: String?
@@ -375,6 +381,7 @@ final class AppModel: ObservableObject {
         idleLockStatus = L10n.format("status.auto_lock_countdown", remaining / 60, remaining % 60)
     }
 
+    weak var mainWindow: NSWindow?
     var clipboardClearTimer: Timer?
     var ownedClipboardValue: String?
 
@@ -416,6 +423,11 @@ final class AppModel: ObservableObject {
             && availableEntryGroupPaths.contains(newEntryGroup)
     }
 
+
+    /// Nothing to copy: leave the clipboard alone and say so (N9).
+    func noValueToast() {
+        showToast(L10n.text("copy.no_value"))
+    }
 
     private func showToast(_ message: String) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -537,9 +549,13 @@ final class AppModel: ObservableObject {
             backup_dir: nil,
             no_backup: false
         )
+        // The cursor moves to the next item, or the previous one at the end of the list (N10).
+        let list = filteredEntries
+        let index = list.firstIndex { $0.id == selectedEntryID }
+        let nextID = index.flatMap { i in i + 1 < list.count ? list[i + 1].id : (i > 0 ? list[i - 1].id : nil) }
         perform(write: true, { try $0.trashEntry(request) }) { [weak self] report in
             guard let self else { return }
-            await refreshAfterWrite(selecting: nil)
+            await refreshAfterWrite(selecting: nextID)
             statusMessage = "\(L10n.text("items.moved_to_trash")) \(writeStatus(report))"
         }
     }
@@ -883,12 +899,12 @@ final class AppModel: ObservableObject {
     }
 
     func copyUsername() {
-        guard let value = selectedDetail?.username, !value.isEmpty else { return }
+        guard let value = selectedDetail?.username, !value.isEmpty else { return noValueToast() }
         copyWithOwnedClear(value, label: L10n.text("copy.username"))
     }
 
     func copyURL() {
-        guard let value = selectedDetail?.url, !value.isEmpty else { return }
+        guard let value = selectedDetail?.url, !value.isEmpty else { return noValueToast() }
         copyWithOwnedClear(value, label: L10n.text("copy.website"))
     }
 
@@ -903,14 +919,16 @@ final class AppModel: ObservableObject {
             reveal_password: true
         )
         perform({ try $0.showEntry(request) }) { [weak self] detail in
-            guard let self, let password = detail.password, !password.isEmpty else { return }
+            guard let self else { return }
+            guard let password = detail.password, !password.isEmpty else { return noValueToast() }
             copyWithOwnedClear(password, label: L10n.text("copy.password"))
             minimizeAfterPasswordCopyIfEnabled()
         }
     }
 
     func copyTotp() {
-        guard unlocked, let selectedEntryID, selectedDetail?.has_totp == true else { return }
+        guard unlocked, let selectedEntryID else { return }
+        guard selectedDetail?.has_totp == true else { return noValueToast() }
         let request = TotpRequest(
             path: vaultPath,
             password: currentPasswordForSession(),
@@ -996,13 +1014,11 @@ final class AppModel: ObservableObject {
         copyWithOwnedClear(value, label: label)
     }
 
-    func focusDetailAttribute() {
-        detailFocusRequest += 1
-    }
-
     func focusSearch() {
         guard unlocked else { return }
-        searchFocusRequest += 1
+        focus = .search
+        // ⌘F from the detail window brings the main window forward.
+        mainWindow?.makeKeyAndOrderFront(nil)
     }
 
     func lockVault(automatic: Bool = false) {

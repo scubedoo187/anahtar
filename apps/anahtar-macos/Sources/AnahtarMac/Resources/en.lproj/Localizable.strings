@@ -219,6 +219,7 @@
 "status.auto_lock_off" = "Automatic locking is off";
 "status.auto_lock_countdown" = "Locks in %d:%02d";
 
+"copy.no_value" = "Nothing to copy";
 "copy.username" = "Username";
 "copy.password" = "Password";
 "copy.website" = "Website";

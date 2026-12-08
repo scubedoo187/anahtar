@@ -219,6 +219,7 @@
 "status.auto_lock_off" = "자동 잠금 꺼짐";
 "status.auto_lock_countdown" = "%d:%02d 후 잠김";
 
+"copy.no_value" = "복사할 값이 없습니다";
 "copy.username" = "사용자 이름";
 "copy.password" = "암호";
 "copy.website" = "웹사이트";
