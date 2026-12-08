@@ -55,7 +55,30 @@ ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
   swift run --package-path apps/anahtar-macos AnahtarIdleLockHarness
 ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
   swift run --package-path apps/anahtar-macos AnahtarDiagnosticsHarness
+ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
+  swift run --package-path apps/anahtar-macos AnahtarKeymapHarness
 ```
+
+## Keyboard shortcuts
+
+The main window has two panes, folders and items; item details open in a separate window. Keys match the physical key position, so they keep working with a Korean or other non-Latin input source. Letters always type normally in text fields, sheets and alerts.
+
+| Where | Key | Action |
+|---|---|---|
+| Folders, items | `j` / `↓`, `k` / `↑` | Move down / up |
+| Folders, items | `g g`, `G` | First / last |
+| Items | `h` / `←` | Go to folders |
+| Folders | `l` / `→` / `Enter` | Go to items (moving between folders filters items right away) |
+| Items | `Enter` | Copy password |
+| Items | `⌃Enter` | Copy username |
+| Items | `⌘Enter` | Open the detail window (raises it if already open) |
+| Items, detail | `t`, `y` | Copy verification code, website |
+| Items, detail | `e`, `d d` | Edit (sheet on the main window), move to trash (asks first; cursor moves to the next item) |
+| Items | `a` | New item |
+| Folders, items | `/` or `⌘F` | Search; `Enter` or `↓` jumps to the first result, `Esc` returns to the list |
+| Detail | `j` / `k`, `Enter`, `Space`, `Esc` | Move between rows, copy the row, show or hide the password, close |
+
+Two-key sequences (`g g`, `d d`) wait 0.8 s for the second key. Copying an empty value leaves the clipboard unchanged and shows a short notice. Every key above except the arrows, `Esc` and menu shortcuts such as `⌘F` can be changed in `Settings › Keyboard`; changes are checked for conflicts within the same pane and stored in `UserDefaults` (only keys that differ from the defaults). After unlocking, the cursor returns to the folder and item it was on when that vault was last locked during this app session.
 
 ## Global focus shortcut
 
