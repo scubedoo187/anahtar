@@ -20,12 +20,18 @@ let package = Package(
     ],
     products: [
         .executable(name: "Anahtar", targets: ["AnahtarMac"]),
-        .library(name: "AnahtarPasskeyXpcProtocol", targets: ["AnahtarPasskeyXpcProtocol"])
+        .library(name: "AnahtarPasskeyXpcProtocol", targets: ["AnahtarPasskeyXpcProtocol"]),
+        .library(name: "AnahtarCredentialProvider", targets: ["AnahtarCredentialProvider"])
     ],
     targets: [
         .target(
             name: "AnahtarPasskeyXpcProtocol",
             path: "Sources/AnahtarPasskeyXpcProtocol"
+        ),
+        .target(
+            name: "AnahtarCredentialProvider",
+            dependencies: ["AnahtarPasskeyXpcProtocol"],
+            path: "Sources/AnahtarCredentialProvider"
         ),
         .target(
             name: "AnahtarPasskeyIpcTransport",
@@ -55,15 +61,24 @@ let package = Package(
             name: "AnahtarPasswordGenerator",
             path: "Sources/AnahtarPasswordGenerator"
         ),
+        .target(
+            name: "AnahtarKeymap",
+            path: "Sources/AnahtarKeymap"
+        ),
         .executableTarget(
             name: "AnahtarMac",
-            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator"],
+            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator", "AnahtarKeymap"],
             path: "Sources/AnahtarMac",
             resources: [.process("Resources")],
             swiftSettings: browserPreviewSwiftSettings,
             linkerSettings: [
                 .unsafeFlags(["-L", "../../target/\(rustTarget)/release", "-lanahtar_ffi"])
             ]
+        ),
+        .executableTarget(
+            name: "AnahtarAutoFillContractHarness",
+            dependencies: ["AnahtarPasskeyXpcProtocol"],
+            path: "Tests/AnahtarAutoFillContractHarness"
         ),
         .executableTarget(
             name: "AnahtarPasskeyBrokerStateHarness",
@@ -104,6 +119,11 @@ let package = Package(
             name: "AnahtarPasswordGeneratorHarness",
             dependencies: ["AnahtarPasswordGenerator"],
             path: "Tests/AnahtarPasswordGeneratorHarness"
+        ),
+        .executableTarget(
+            name: "AnahtarKeymapHarness",
+            dependencies: ["AnahtarKeymap"],
+            path: "Tests/AnahtarKeymapHarness"
         )
     ]
 )

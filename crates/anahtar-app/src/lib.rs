@@ -9,23 +9,28 @@ use anahtar_core::{
     assert_passkey_save_as_with_credentials, audit_database,
     create_passkey_entry_save_as_with_credentials, create_password_vault,
     delete_entry_save_as_with_credentials, delete_group_save_as_with_credentials,
-    edit_entry_save_as_with_credentials, inspect_header, list_entries, list_groups, list_passkeys,
-    move_entry_save_as_with_credentials, open_database_with_credentials,
-    rename_group_save_as_with_credentials, safe_in_place_write_with_credentials,
-    safe_in_place_write_without_backup_with_credentials, search_entries, show_entry_by_selector,
-    totp_code_by_selector, AddEntryRequest, AuditReport, CreatedVaultSummary, EditEntryRequest,
-    EntryDetail, EntrySelector, EntrySummary, GroupSummary, InPlaceOptions,
-    PasskeyAssertionRequest, PasskeyAssertionResponse, PasskeyCreateRequest, PasskeyMetadata,
-    Result, SaveAsOptions, TotpCode, VaultCredentials, VaultInfo, WriteReport,
+    edit_entry_save_as_with_credentials, inspect_header, list_entries, list_entry_details,
+    list_groups, list_passkeys, move_entry_save_as_with_credentials,
+    open_database_with_credentials, rename_group_save_as_with_credentials,
+    safe_in_place_write_with_credentials, safe_in_place_write_without_backup_with_credentials,
+    search_entries, show_entry_by_selector, totp_code_by_selector, AddEntryRequest, AuditReport,
+    CreatedVaultSummary, EditEntryRequest, EntryDetail, EntrySelector, EntrySummary, GroupSummary,
+    InPlaceOptions, PasskeyAssertionRequest, PasskeyAssertionResponse, PasskeyCreateRequest,
+    PasskeyMetadata, Result, SaveAsOptions, TotpCode, VaultCredentials, VaultInfo, WriteReport,
 };
+use anahtar_core::{recycle_bin_group_id, trash_entry_save_as_with_credentials};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VaultSnapshot {
     pub entries: Vec<EntrySummary>,
+    /// Non-secret details so the GUI can show a selected entry without reopening the vault.
+    pub details: Vec<EntryDetail>,
     pub groups: Vec<GroupSummary>,
     pub passkeys: Vec<PasskeyMetadata>,
+    /// KDBX recycle bin group id; GUIs hide its entries from normal lists.
+    pub recycle_bin_group_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,8 +53,10 @@ impl AnahtarService {
         let created: CreatedVaultSummary = create_password_vault(path, password)?;
         Ok(VaultSnapshot {
             entries: created.entries,
+            details: created.details,
             groups: created.groups,
             passkeys: created.passkeys,
+            recycle_bin_group_id: None,
         })
     }
 
@@ -68,8 +75,10 @@ impl AnahtarService {
         let db = open_database_with_credentials(path, credentials)?;
         Ok(VaultSnapshot {
             entries: list_entries(&db),
+            details: list_entry_details(&db),
             groups: list_groups(&db),
             passkeys: list_passkeys(&db),
+            recycle_bin_group_id: recycle_bin_group_id(&db),
         })
     }
 
@@ -397,6 +406,39 @@ impl AnahtarService {
         }
     }
 
+    pub fn trash_entry(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+        entry_id: &str,
+        mode: WriteMode,
+    ) -> Result<Option<WriteReport>> {
+        let input_path = path.as_ref();
+        match mode {
+            WriteMode::DryRun => Ok(None),
+            WriteMode::SaveAs { output_path, force } => trash_entry_save_as_with_credentials(
+                input_path,
+                credentials,
+                SaveAsOptions { output_path, force },
+                entry_id,
+            )
+            .map(Some),
+            mode @ (WriteMode::InPlace { .. } | WriteMode::InPlaceNoBackup) => {
+                write_in_place(credentials, input_path, mode, |input, output| {
+                    trash_entry_save_as_with_credentials(
+                        input,
+                        credentials,
+                        SaveAsOptions {
+                            output_path: output.to_path_buf(),
+                            force: false,
+                        },
+                        entry_id,
+                    )
+                })
+                .map(Some)
+            }
+        }
+    }
+
     pub fn move_entry(
         path: impl AsRef<Path>,
         credentials: &VaultCredentials,
@@ -434,6 +476,56 @@ impl AnahtarService {
     }
 }
 
+/// Rolling backup count for GUI writes. The CLI writes through core directly and keeps every backup.
+pub const KEPT_BACKUPS: usize = 10;
+
+/// Deletes all but the newest `keep` backups of `target` in the directory that holds `latest_backup`.
+/// Only files named like core's `backup_path_for` output (`<stem>.<secs>[.<n>].kdbx`) are touched.
+pub fn prune_backups(target: &Path, latest_backup: &Path, keep: usize) -> std::io::Result<usize> {
+    let Some(dir) = latest_backup.parent() else {
+        return Ok(0);
+    };
+    let Some(stem) = target.file_stem().and_then(|stem| stem.to_str()) else {
+        return Ok(0);
+    };
+    let mut backups = Vec::new();
+    for item in std::fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_backup_name(name, stem) || !item.file_type()?.is_file() {
+            continue;
+        }
+        let modified = item.metadata()?.modified()?;
+        backups.push((modified, name.to_string(), item.path()));
+    }
+    // Newest first; the name tiebreak keeps same-second suffixes in creation order.
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut removed = 0;
+    for (_, _, path) in backups.into_iter().skip(keep) {
+        if path != latest_backup {
+            std::fs::remove_file(path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn is_backup_name(name: &str, stem: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix(stem)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".kdbx"))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('.').collect();
+    (1..=2).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn write_in_place<F>(
     credentials: &VaultCredentials,
     input_path: &Path,
@@ -444,14 +536,21 @@ where
     F: FnOnce(&Path, &Path) -> Result<WriteReport>,
 {
     match mode {
-        WriteMode::InPlace { backup_dir } => safe_in_place_write_with_credentials(
-            credentials,
-            InPlaceOptions {
-                target_path: input_path.to_path_buf(),
-                backup_dir,
-            },
-            save_as,
-        ),
+        WriteMode::InPlace { backup_dir } => {
+            let report = safe_in_place_write_with_credentials(
+                credentials,
+                InPlaceOptions {
+                    target_path: input_path.to_path_buf(),
+                    backup_dir,
+                },
+                save_as,
+            )?;
+            if let Some(backup) = report.backup_path.as_deref() {
+                // Pruning is housekeeping; a failure must not turn a verified write into an error.
+                let _ = prune_backups(input_path, backup, KEPT_BACKUPS);
+            }
+            Ok(report)
+        }
         WriteMode::InPlaceNoBackup => safe_in_place_write_without_backup_with_credentials(
             credentials,
             InPlaceOptions {
@@ -650,5 +749,39 @@ mod tests {
         );
         assert!(report.backup_path.is_none());
         assert!(!dir.path().join("anahtar-backups").exists());
+    }
+
+    #[test]
+    fn prune_backups_keeps_newest_and_ignores_other_vaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("work.kdbx");
+        let backups = dir.path().join("anahtar-backups");
+        std::fs::create_dir(&backups).unwrap();
+        let names: Vec<String> = (0..12).map(|i| format!("work.{}.kdbx", 1000 + i)).collect();
+        for (i, name) in names.iter().enumerate() {
+            let path = backups.join(name);
+            std::fs::write(&path, b"x").unwrap();
+            let time =
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+        for other in ["work.personal.1.kdbx", "work.1.2.3.kdbx", "notes.txt"] {
+            std::fs::write(backups.join(other), b"x").unwrap();
+        }
+
+        let latest = backups.join(names.last().unwrap());
+        assert_eq!(prune_backups(&target, &latest, 10).unwrap(), 2);
+        assert!(!backups.join(&names[0]).exists());
+        assert!(!backups.join(&names[1]).exists());
+        assert!(backups.join(&names[2]).exists());
+        assert!(latest.exists());
+        for other in ["work.personal.1.kdbx", "work.1.2.3.kdbx", "notes.txt"] {
+            assert!(backups.join(other).exists());
+        }
     }
 }

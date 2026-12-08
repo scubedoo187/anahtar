@@ -52,6 +52,10 @@ swift_sources = "\n".join(
     for path in (ROOT / "apps/anahtar-macos/Sources/AnahtarMac").glob("*.swift")
 )
 used_mac_keys = set(re.findall(r'L10n\.(?:text|format)\("([^"]+)"', swift_sources))
+# Settings › Keyboard builds labels as keyboard.action.<KeyAction rawValue>.
+keymap_source = (ROOT / "apps/anahtar-macos/Sources/AnahtarKeymap/Keymap.swift").read_text(encoding="utf-8")
+key_actions = re.search(r"enum KeyAction[^{]*\{(.*?)\n    public var", keymap_source, re.S).group(1)
+used_mac_keys.update(f"keyboard.action.{name}" for name in re.findall(r"^\s*case (\w+)$", key_actions, re.M))
 if missing := sorted(used_mac_keys - mac_english):
     raise SystemExit(f"macOS source uses missing localization keys: {missing}")
 

@@ -9,8 +9,18 @@ struct AnahtarSettingsView: View {
     @State private var isRecordingShortcut = false
     @State private var recorderError: String?
     @State private var appliedShortcutMessage: String?
+    @AppStorage(AnahtarMenuBarContent.visibleKey) private var showMenuBarIcon = true
 
     var body: some View {
+        TabView {
+            generalSettings
+                .tabItem { Label(L10n.text("settings.general_tab"), systemImage: "gearshape") }
+            KeyboardSettingsView()
+                .tabItem { Label(L10n.text("keyboard.tab"), systemImage: "keyboard") }
+        }
+    }
+
+    private var generalSettings: some View {
         Form {
             Section(L10n.text("language.section")) {
                 LabeledContent(L10n.text("language.label")) {
@@ -25,6 +35,10 @@ struct AnahtarSettingsView: View {
                     .labelsHidden()
                     .frame(width: 180)
                 }
+            }
+
+            Section(L10n.text("settings.menubar_section")) {
+                Toggle(L10n.text("settings.show_menubar_icon"), isOn: $showMenuBarIcon)
             }
 
             Section(L10n.text("settings.security")) {

@@ -16,6 +16,10 @@
 "menu.refresh" = "새로 고침";
 "menu.security_check" = "보안 점검 실행";
 "menu.copy_support" = "지원 정보 복사";
+"settings.menubar_section" = "메뉴 막대";
+"settings.show_menubar_icon" = "메뉴 막대에 Anahtar 표시";
+"menubar.open" = "Anahtar 열기";
+"menubar.quit" = "Anahtar 종료";
 "menu.focus_search" = "검색으로 이동";
 
 "unlock.subtitle" = "나만의 키 보관함을 열어 저장된 계정과 암호를 안전하게 관리하세요.";
@@ -205,6 +209,7 @@
 "status.key_selected" = "키 파일 선택됨: %@";
 "status.choose_vault" = "먼저 보관함 파일을 선택하세요.";
 "status.enter_password" = "보관함 암호를 입력하세요.";
+"status.unlocking" = "보관함을 여는 중…";
 "status.unlocked" = "보관함을 열었습니다. 항목 %d개";
 "status.search_count" = "항목 %d개를 표시합니다.";
 "status.search_results" = "일치하는 항목 %d개를 찾았습니다.";
@@ -218,6 +223,7 @@
 "status.auto_lock_off" = "자동 잠금 꺼짐";
 "status.auto_lock_countdown" = "%d:%02d 후 잠김";
 
+"copy.no_value" = "복사할 값이 없습니다";
 "copy.username" = "사용자 이름";
 "copy.password" = "암호";
 "copy.website" = "웹사이트";
@@ -230,6 +236,7 @@
 "error.password_generation" = "암호를 생성하지 못했습니다. 다시 시도하세요.";
 "error.create" = "보관함을 만들지 못했습니다. 다른 위치나 파일 이름으로 시도하세요.";
 "error.read" = "항목을 읽지 못했습니다. 보관함을 잠갔다가 다시 연 후 시도하세요.";
+"error.vault_changed" = "다른 앱이나 동기화로 보관함이 바뀌었습니다. 최신 내용을 다시 불러왔으니 확인한 뒤 다시 시도하세요.";
 "error.write" = "변경 사항을 저장하지 못했습니다. 보관함을 다시 연 후 시도하세요.";
 "error.group" = "폴더를 변경하지 못했습니다.";
 "error.code" = "이 항목에서 사용할 수 있는 인증 코드가 없습니다.";
@@ -237,3 +244,36 @@
 "error.browser_signin" = "브라우저 로그인 요청을 완료하지 못했습니다.";
 "error.no_response" = "응답을 받지 못했습니다. 앱을 다시 시작한 후 시도하세요.";
 "error.incomplete_response" = "완전한 응답을 받지 못했습니다. 앱을 다시 시작한 후 시도하세요.";
+
+/* Keyboard settings */
+"settings.general_tab" = "일반";
+"keyboard.tab" = "키보드";
+"keyboard.change" = "변경";
+"keyboard.reset" = "기본값";
+"keyboard.reset_all" = "모두 기본값으로 복원";
+"keyboard.press_key" = "키를 누르세요…";
+"keyboard.fixed_note" = "화살표 키, Esc, ⌘F와 그 밖의 메뉴 단축키는 항상 동작하며 바꿀 수 없습니다. D D처럼 두 번 누르는 단축키는 첫 키를 누른 뒤 바로 두 번째 키를 누르면 됩니다.";
+"keyboard.error.reserved" = "고정된 키라서 여기에 쓸 수 없습니다. 다른 키를 눌러 보세요.";
+"keyboard.error.types_text" = "이 키는 검색창에 글자를 입력하게 됩니다. ⌘, ⌃, ⌥와 함께 누르는 키를 사용하세요.";
+"keyboard.error.conflict" = "이미 ‘%@’에 쓰고 있습니다.";
+"keyboard.error.unsupported" = "이 키는 쓸 수 없습니다. 다른 키를 눌러 보세요.";
+"keyboard.action.moveDown" = "아래로 이동";
+"keyboard.action.moveUp" = "위로 이동";
+"keyboard.action.moveFirst" = "첫 항목으로 이동";
+"keyboard.action.moveLast" = "마지막 항목으로 이동";
+"keyboard.action.focusGroups" = "폴더 목록으로 이동";
+"keyboard.action.focusItems" = "항목 목록으로 이동";
+"keyboard.action.copyPassword" = "암호 복사";
+"keyboard.action.copyUsername" = "사용자 이름 복사";
+"keyboard.action.openDetail" = "항목 열기";
+"keyboard.action.editItem" = "항목 편집";
+"keyboard.action.trashItem" = "항목을 휴지통으로 이동";
+"keyboard.action.copyCode" = "인증 코드 복사";
+"keyboard.action.copyURL" = "웹사이트 주소 복사";
+"keyboard.action.newItem" = "새 항목";
+"keyboard.action.focusSearch" = "검색";
+"keyboard.action.searchToItems" = "검색에서 결과로 이동";
+"keyboard.action.detailCopyRow" = "선택한 필드 복사";
+"keyboard.action.detailToggleReveal" = "암호 보기/숨기기";
+/* Detail window */
+"detail.window.copy_hint" = "Return 키를 누르면 복사합니다.";

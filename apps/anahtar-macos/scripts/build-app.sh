@@ -26,6 +26,7 @@ if [[ ! -d "$RESOURCE_BUNDLE" ]]; then
   exit 1
 fi
 cp -R "$RESOURCE_BUNDLE" "$BUNDLE_DIR/Contents/Resources/"
+cp "$APP_DIR/Assets/AppIcon.icns" "$BUNDLE_DIR/Contents/Resources/AppIcon.icns"
 cat > "$BUNDLE_DIR/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,6 +47,8 @@ cat > "$BUNDLE_DIR/Contents/Info.plist" <<'PLIST'
     <string>en</string>
     <string>ko</string>
   </array>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

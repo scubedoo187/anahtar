@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 import AnahtarPasskeyIpcTransport
@@ -8,6 +9,7 @@ import AnahtarIdleLock
 import AnahtarDiagnostics
 import AnahtarEntryDestination
 import AnahtarPasswordGenerator
+import AnahtarKeymap
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -56,7 +58,14 @@ final class AppModel: ObservableObject {
     @Published var unlockPasswordFocusRequest = 0
     @Published var recentVaults: [RecentVault] = []
     @Published var unlocked = false
-    @Published var selectedGroupSelection = GroupSelection.allEntries
+    /// Moving the folder cursor filters items right away (N1); keep the item cursor inside the list.
+    @Published var selectedGroupSelection = GroupSelection.allEntries {
+        didSet {
+            guard selectedGroupSelection != oldValue else { return }
+            if let selectedEntryID, filteredEntries.contains(where: { $0.id == selectedEntryID }) { return }
+            selectedEntryID = filteredEntries.first?.id
+        }
+    }
     var selectedGroup: String? {
         get {
             if case let .group(path) = selectedGroupSelection {
@@ -68,11 +77,15 @@ final class AppModel: ObservableObject {
             selectedGroupSelection = newValue.map(GroupSelection.group) ?? .allEntries
         }
     }
-    @Published var focusedEntryID: String? = nil
+    /// Which pane the keyboard drives. The entry cursor is `selectedEntryID`.
+    @Published var focus: KeyContext = .items
+    @Published private(set) var keymap = KeymapPreferences.load()
+    /// Bumped to ask the main window to open (or raise) the detail window.
+    @Published var detailWindowRequest = 0
     @Published var selectedEntryID: String? = nil {
         didSet {
             if selectedEntryID != oldValue {
-                loadSelectedDetail(revealPassword: false)
+                showCachedDetail()
             }
         }
     }
@@ -99,8 +112,6 @@ final class AppModel: ObservableObject {
     @Published var newVaultUsedGenerator = false
     @Published var newVaultRecoveryAcknowledged = false
     @Published var searchQuery = ""
-    @Published var searchFocusRequest = 0
-    @Published var detailFocusRequest = 0
     @Published var newEntryGroup = "General/Web"
     @Published var newEntryTitle = ""
     @Published var newEntryError: String?
@@ -129,7 +140,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var minimizeAfterPasswordCopy = SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy()
     @Published private(set) var passwordGeneratorOptions = PasswordGeneratorPreferences.load()
 
-    private static let trashGroupPath = "Trash"
     private static let recentVaultsKey = "AnahtarRecentVaults"
     private static var browserSignInPreviewEnabled: Bool {
 #if DEBUG || ANAHTAR_BROWSER_SIGNIN_PREVIEW
@@ -138,11 +148,25 @@ final class AppModel: ObservableObject {
         false
 #endif
     }
-    private let backend = BackendBridge()
+    let backend = BackendBridge()
+    /// Serial so two vault writes never overlap; keeps KDF/IO off the main thread.
+    let backendQueue = DispatchQueue(label: "app.anahtar.backend", qos: .userInitiated)
+    /// Bumped on lock so results that arrive from an older session are dropped.
+    var sessionGeneration = 0
+    /// Cursor per vault path, kept in memory for this app session so unlock returns to it (N4).
+    var savedCursors: [String: SavedCursor] = [:]
+    var keyMatcher = KeySequenceMatcher()
+    var entryDetails: [String: EntryDetail] = [:]
+    var recycleBinPath: String?
+    var vaultFingerprint: String?
+    @Published private(set) var backendBusy = false
+    var backendCallsInFlight = 0 {
+        didSet { backendBusy = backendCallsInFlight > 0 }
+    }
     private var sessionPassword = ""
-    private var diagnosticLastErrorKind: DiagnosticErrorKind?
+    var diagnosticLastErrorKind: DiagnosticErrorKind?
     private var toastDismissTask: Task<Void, Never>?
-    private struct PendingExternalPasskeyApproval {
+    struct PendingExternalPasskeyApproval {
         let lease: PasskeyApprovalLease
         let request: ExternalPasskeyIpcRequest
         let passkey: PasskeyMetadata
@@ -168,7 +192,7 @@ final class AppModel: ObservableObject {
         return autoLockInterval.seconds.map(IdleLockPolicy.init(timeoutSeconds:))
     }
 
-    private static var externalPasskeyApprovalTimeout: DispatchTimeInterval {
+    static var externalPasskeyApprovalTimeout: DispatchTimeInterval {
 #if DEBUG
         if let rawSeconds = ProcessInfo.processInfo.environment["ANAHTAR_PASSKEY_APPROVAL_TIMEOUT_SECONDS"],
            let seconds = Int(rawSeconds),
@@ -178,13 +202,13 @@ final class AppModel: ObservableObject {
 #endif
         return .seconds(5 * 60)
     }
-    private var passkeyIpcServer: PasskeyIpcServer?
+    var passkeyIpcServer: PasskeyIpcServer?
     private var globalShortcutManager: GlobalShortcutManager?
     private var idleLockTimer: Timer?
     private var idleLockSessionStartedAt: TimeInterval?
-    private var passkeyIpcSession: PasskeyIpcSession?
-    private var externalPasskeyApprovalLifecycle = PasskeyApprovalLifecycle()
-    private var pendingExternalPasskeyApproval: PendingExternalPasskeyApproval?
+    var passkeyIpcSession: PasskeyIpcSession?
+    var externalPasskeyApprovalLifecycle = PasskeyApprovalLifecycle()
+    var pendingExternalPasskeyApproval: PendingExternalPasskeyApproval?
 
     init() {
         loadRecentVaults()
@@ -308,123 +332,6 @@ final class AppModel: ObservableObject {
         passwordGeneratorOptions = options
     }
 
-    func setNewEntryPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
-        guard options.isValidForUI else { return }
-        newEntryPasswordGeneratorOptions = options
-    }
-
-    func setEditEntryPasswordGeneratorOptions(_ options: PasswordGeneratorOptions) {
-        guard options.isValidForUI else { return }
-        editEntryPasswordGeneratorOptions = options
-    }
-
-    func noteNewEntryPasswordEdited(_ value: String) {
-        newEntryPassword = value
-        newEntryPasswordDraft.userEdited(hasValue: !value.isEmpty)
-    }
-
-    func noteEditEntryPasswordEdited(_ value: String) {
-        editEntryPassword = value
-        editEntryPasswordDraft.userEdited(hasValue: !value.isEmpty)
-    }
-
-    func noteNewVaultPasswordEdited(_ value: String) {
-        newVaultPassword = value
-        newVaultPasswordDraft.userEdited(hasValue: !value.isEmpty)
-        newVaultRecoveryAcknowledged = false
-    }
-
-    func noteNewVaultPasswordConfirmationEdited(_ value: String) {
-        newVaultPasswordConfirmation = value
-        newVaultConfirmationWasEdited = !value.isEmpty
-        newVaultRecoveryAcknowledged = false
-    }
-
-    func generateNewEntryPassword() {
-        guard confirmPasswordReplacementIfNeeded(newEntryPasswordDraft) else { return }
-        generatePassword(options: newEntryPasswordGeneratorOptions) { [weak self] generated, options in
-            self?.newEntryPassword = generated
-            self?.newEntryPasswordDraft.generated(with: options)
-        } onFailure: { [weak self] message in
-            self?.newEntryPasswordDraft.failed(with: message)
-        }
-    }
-
-    func generateEditEntryPassword() {
-        guard confirmPasswordReplacementIfNeeded(editEntryPasswordDraft) else { return }
-        generatePassword(options: editEntryPasswordGeneratorOptions) { [weak self] generated, options in
-            self?.editEntryPassword = generated
-            self?.editEntryPasswordDraft.generated(with: options)
-        } onFailure: { [weak self] message in
-            self?.editEntryPasswordDraft.failed(with: message)
-        }
-    }
-
-    func generateNewVaultPassword() {
-        let needsReplacementConfirmation = newVaultPasswordDraft.requiresReplacementConfirmation
-            || newVaultConfirmationWasEdited
-        if needsReplacementConfirmation, !confirm(
-            title: L10n.text("password.replace_title"),
-            message: L10n.text("password.replace_message")
-        ) {
-            return
-        }
-        generatePassword(options: passwordGeneratorOptions) { [weak self] generated, options in
-            guard let self else { return }
-            self.newVaultPassword = generated
-            self.newVaultPasswordConfirmation = generated
-            self.newVaultPasswordDraft.generated(with: options)
-            self.newVaultConfirmationWasEdited = false
-            self.newVaultUsedGenerator = true
-            self.newVaultRecoveryAcknowledged = false
-        } onFailure: { [weak self] message in
-            self?.newVaultPasswordDraft.failed(with: message)
-        }
-    }
-
-    func copyNewEntryPasswordCandidate() {
-        copyDraftPassword(newEntryPassword)
-    }
-
-    func copyEditEntryPasswordCandidate() {
-        copyDraftPassword(editEntryPassword)
-    }
-
-    func copyNewVaultPasswordCandidate() {
-        copyDraftPassword(newVaultPassword)
-    }
-
-    private func copyDraftPassword(_ value: String) {
-        guard !value.isEmpty else { return }
-        copyWithOwnedClear(value, label: L10n.text("copy.password"))
-    }
-
-    private func generatePassword(
-        options: PasswordGeneratorOptions,
-        onSuccess: (String, PasswordGeneratorOptions) -> Void,
-        onFailure: (String) -> Void
-    ) {
-        do {
-            let generated = try backend.generatePassword(PasswordGeneratorFfiRequest(
-                length: options.length,
-                include_digits: options.includeDigits,
-                include_symbols: options.includeSymbols,
-                exclude_ambiguous: options.excludeAmbiguous
-            ))
-            onSuccess(generated.password, options)
-        } catch {
-            onFailure(error.localizedDescription)
-        }
-    }
-
-    private func confirmPasswordReplacementIfNeeded(_ draft: PasswordDraftState) -> Bool {
-        guard draft.requiresReplacementConfirmation else { return true }
-        return confirm(
-            title: L10n.text("password.replace_title"),
-            message: L10n.text("password.replace_message")
-        )
-    }
-
     private func startIdleLockMonitor() {
         stopIdleLockMonitor()
         guard effectiveIdleLockPolicy != nil else {
@@ -474,15 +381,28 @@ final class AppModel: ObservableObject {
         idleLockStatus = L10n.format("status.auto_lock_countdown", remaining / 60, remaining % 60)
     }
 
-    private var clipboardClearTimer: Timer?
-    private var ownedClipboardValue: String?
+    var clipboardClearTimer: Timer?
+    var ownedClipboardValue: String?
 
     var filteredEntries: [EntrySummary] {
         visibleEntries.filter { entry in
-            guard let selectedGroup else { return true }
             let entryPath = normalizeGroupPath(entry.group_path)
-            return entryPath == selectedGroup || entryPath.hasPrefix("\(selectedGroup)/")
+            guard let selectedGroup else {
+                // Trashed items stay out of "All Items"; open the recycle bin folder to see them.
+                return !isPath(entryPath, inside: recycleBinPath)
+            }
+            return isPath(entryPath, inside: selectedGroup)
         }
+    }
+
+    /// "All Items" count, matching the list: recycle-bin entries are excluded.
+    var allItemsCount: Int {
+        entries.filter { !isPath(normalizeGroupPath($0.group_path), inside: recycleBinPath) }.count
+    }
+
+    private func isPath(_ path: String, inside group: String?) -> Bool {
+        guard let group else { return false }
+        return path == group || path.hasPrefix("\(group)/")
     }
 
     var selectedEntryPasskeys: [PasskeyMetadata] {
@@ -502,6 +422,11 @@ final class AppModel: ObservableObject {
             && availableEntryGroupPaths.contains(newEntryGroup)
     }
 
+
+    /// Nothing to copy: leave the clipboard alone and say so (N9).
+    func noValueToast() {
+        showToast(L10n.text("copy.no_value"))
+    }
 
     private func showToast(_ message: String) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -565,30 +490,30 @@ final class AppModel: ObservableObject {
             return
         }
         newEntryError = nil
-        do {
-            let report = try backend.addEntry(AddEntryFfiRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                entry: AddEntryInput(
-                    group_path: group,
-                    title: title,
-                    username: emptyToNil(newEntryUsername),
-                    password: newEntryPassword.isEmpty ? nil : newEntryPassword,
-                    url: emptyToNil(newEntryURL),
-                    notes: emptyToNil(newEntryNotes),
-                    password_generator_options: newEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions)
-                ),
-                backup_dir: nil,
-                no_backup: true
-            ))
+        let request = AddEntryFfiRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            entry: AddEntryInput(
+                group_path: group,
+                title: title,
+                username: emptyToNil(newEntryUsername),
+                password: newEntryPassword.isEmpty ? nil : newEntryPassword,
+                url: emptyToNil(newEntryURL),
+                notes: emptyToNil(newEntryNotes),
+                password_generator_options: newEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions)
+            ),
+            backup_dir: nil,
+            no_backup: false
+        )
+        perform(write: true, { try $0.addEntry(request) }, onError: { [weak self] error in
+            self?.newEntryError = error.localizedDescription
+        }) { [weak self] report in
+            guard let self else { return }
             showAddEntrySheet = false
             clearNewEntryDraft()
-            refreshAfterWrite(selecting: report.changed_entry_id)
+            await refreshAfterWrite(selecting: report.changed_entry_id)
             statusMessage = writeStatus(report)
-        } catch {
-            newEntryError = error.localizedDescription
-            statusMessage = error.localizedDescription
         }
     }
 
@@ -615,21 +540,22 @@ final class AppModel: ObservableObject {
             title: L10n.text("items.trash_title"),
             message: L10n.text("items.trash_message")
         ) else { return }
-        do {
-            try ensureTrashGroupExists()
-            let report = try backend.moveEntry(MoveEntryFfiRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                entry_id: selectedEntryID,
-                group_path: Self.trashGroupPath,
-                backup_dir: nil,
-                no_backup: true
-            ))
-            refreshAfterWrite(selecting: nil)
+        let request = EntryIdFfiRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            entry_id: selectedEntryID,
+            backup_dir: nil,
+            no_backup: false
+        )
+        // The cursor moves to the next item, or the previous one at the end of the list (N10).
+        let list = filteredEntries
+        let index = list.firstIndex { $0.id == selectedEntryID }
+        let nextID = index.flatMap { i in i + 1 < list.count ? list[i + 1].id : (i > 0 ? list[i - 1].id : nil) }
+        perform(write: true, { try $0.trashEntry(request) }) { [weak self] report in
+            guard let self else { return }
+            await refreshAfterWrite(selecting: nextID)
             statusMessage = "\(L10n.text("items.moved_to_trash")) \(writeStatus(report))"
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
@@ -644,13 +570,12 @@ final class AppModel: ObservableObject {
             return
         }
         let groupPath = selectedGroup.map { "\($0)/\(value)" } ?? value
-        do {
-            let report = try backend.addGroup(GroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: groupPath, backup_dir: nil, no_backup: false))
-            refreshAfterWrite(selecting: nil)
+        let request = GroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: groupPath, backup_dir: nil, no_backup: false)
+        perform(write: true, { try $0.addGroup(request) }) { [weak self] report in
+            guard let self else { return }
+            await refreshAfterWrite(selecting: nil)
             selectedGroup = groupPath
             statusMessage = writeStatus(report)
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
@@ -664,12 +589,11 @@ final class AppModel: ObservableObject {
             statusMessage = L10n.text("folders.invalid_name")
             return
         }
-        do {
-            let report = try backend.renameGroup(RenameGroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: selectedGroup, new_name: value, backup_dir: nil, no_backup: false))
-            refreshAfterWrite(selecting: nil)
+        let request = RenameGroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: selectedGroup, new_name: value, backup_dir: nil, no_backup: false)
+        perform(write: true, { try $0.renameGroup(request) }) { [weak self] report in
+            guard let self else { return }
+            await refreshAfterWrite(selecting: nil)
             statusMessage = writeStatus(report)
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
@@ -679,63 +603,25 @@ final class AppModel: ObservableObject {
             title: L10n.text("folders.delete_title"),
             message: L10n.format("folders.delete_message", selectedGroup)
         ) else { return }
-        do {
-            let report = try backend.deleteGroup(GroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: selectedGroup, backup_dir: nil, no_backup: false))
+        let request = GroupFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), group_path: selectedGroup, backup_dir: nil, no_backup: false)
+        perform(write: true, { try $0.deleteGroup(request) }) { [weak self] report in
+            guard let self else { return }
             self.selectedGroup = nil
-            refreshAfterWrite(selecting: nil)
+            await refreshAfterWrite(selecting: nil)
             statusMessage = writeStatus(report)
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
     func runAudit() {
         guard unlocked else { return }
-        do {
-            let report = try backend.auditVault(vaultRequest())
+        let request = vaultRequest()
+        perform({ try $0.auditVault(request) }) { [weak self] report in
+            guard let self else { return }
             auditFindings = report.findings
             showAuditWindow = true
             statusMessage = report.findings.isEmpty
                 ? L10n.text("security.summary.none")
                 : L10n.format("security.summary.count", report.findings.count)
-        } catch {
-            statusMessage = error.localizedDescription
-        }
-    }
-
-
-    private func ensureTrashGroupExists() throws {
-        let trashPath = normalizeGroupPath(Self.trashGroupPath)
-        if groups.contains(where: { normalizeGroupPath($0.path) == trashPath }) {
-            return
-        }
-        _ = try backend.addGroup(GroupFfiRequest(
-            path: vaultPath,
-            password: currentPasswordForSession(),
-            key_file: optionalKeyFilePath(),
-            group_path: Self.trashGroupPath,
-            backup_dir: nil,
-            no_backup: true
-        ))
-        groups = try backend.listGroups(vaultRequest())
-    }
-
-    private func refreshAfterWrite(selecting entryID: String?) {
-        do {
-            let snapshot = try backend.unlockSnapshot(vaultRequest())
-            entries = snapshot.entries
-            visibleEntries = snapshot.entries
-            groups = snapshot.groups
-            passkeys = snapshot.passkeys
-            focusedEntryID = entryID
-            selectedEntryID = entryID
-            selectedDetail = nil
-            detailRevealed = false
-            if entryID != nil {
-                loadSelectedDetail(revealPassword: false)
-            }
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
@@ -764,44 +650,31 @@ final class AppModel: ObservableObject {
             statusMessage = L10n.text("items.validation")
             return
         }
-        do {
-            var report = try backend.editEntry(EditEntryFfiRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                entry_id: selectedEntryID,
-                entry: EditEntryInput(
-                    title: title,
-                    username: emptyToNil(editEntryUsername),
-                    password: editEntryPassword.isEmpty ? nil : editEntryPassword,
-                    url: emptyToNil(editEntryURL),
-                    notes: emptyToNil(editEntryNotes),
-                    password_generator_options: editEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions)
-                ),
-                backup_dir: nil,
-                no_backup: true
-            ))
-            let originalGroup = normalizeGroupPath(original.group_path)
-            if group != originalGroup {
-                report = try backend.moveEntry(MoveEntryFfiRequest(
-                    path: vaultPath,
-                    password: currentPasswordForSession(),
-                    key_file: optionalKeyFilePath(),
-                    entry_id: selectedEntryID,
-                    group_path: group,
-                    backup_dir: nil,
-                    no_backup: false
-                ))
-            }
+        let request = EditEntryFfiRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            entry_id: selectedEntryID,
+            entry: EditEntryInput(
+                title: title,
+                username: emptyToNil(editEntryUsername),
+                password: editEntryPassword.isEmpty ? nil : editEntryPassword,
+                url: emptyToNil(editEntryURL),
+                notes: emptyToNil(editEntryNotes),
+                password_generator_options: editEntryPasswordDraft.generatedOptions.map(passwordGeneratorFfiOptions),
+                group_path: group != normalizeGroupPath(original.group_path) ? group : nil
+            ),
+            backup_dir: nil,
+            no_backup: false
+        )
+        perform(write: true, { try $0.editEntry(request) }) { [weak self] report in
+            guard let self else { return }
             showEditEntrySheet = false
             clearEditEntryDraft()
-            refreshAfterWrite(selecting: selectedEntryID)
+            await refreshAfterWrite(selecting: selectedEntryID)
             statusMessage = writeStatus(report)
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
-
 
     func cancelEditEntry() {
         showEditEntrySheet = false
@@ -912,19 +785,18 @@ final class AppModel: ObservableObject {
         }
         let path = newVaultPath
         let password = newVaultPassword
-        do {
+        guard !backendBusy else { return }
+        perform({ backend in
             let snapshot = try backend.createVault(CreateVaultRequest(path: path, password: password))
+            return LoadedSnapshot(snapshot: snapshot, fingerprint: Self.fingerprint(ofVaultAt: path))
+        }, onError: { [weak self] error in
+            self?.newVaultError = error.localizedDescription
+        }) { [weak self] loaded in
+            guard let self, !unlocked else { return }
             vaultPath = path
             keyFilePath = ""
-            entries = snapshot.entries
-            visibleEntries = snapshot.entries
-            groups = snapshot.groups
-            passkeys = snapshot.passkeys
-            selectedGroup = nil
-            focusedEntryID = nil
-            selectedEntryID = nil
-            selectedDetail = nil
-            detailRevealed = false
+            applySnapshot(loaded)
+            restoreCursor(for: path)
             unlocked = true
             sessionPassword = password
             startPasskeyIpcServer()
@@ -934,8 +806,6 @@ final class AppModel: ObservableObject {
             masterPassword = ""
             diagnosticLastErrorKind = nil
             statusMessage = L10n.text("create.success")
-        } catch {
-            newVaultError = error.localizedDescription
         }
     }
 
@@ -966,29 +836,30 @@ final class AppModel: ObservableObject {
             return
         }
 
-        do {
-            let snapshot = try backend.unlockSnapshot(vaultRequest())
-            entries = snapshot.entries
-            visibleEntries = snapshot.entries
-            groups = snapshot.groups
-            passkeys = snapshot.passkeys
-            selectedGroup = nil
-            focusedEntryID = nil
-            selectedEntryID = nil
-            selectedDetail = nil
-            detailRevealed = false
-            unlocked = true
-            sessionPassword = masterPassword
-            startPasskeyIpcServer()
-            startIdleLockMonitor()
-            rememberCurrentVault()
-            masterPassword = ""
-            diagnosticLastErrorKind = nil
-            statusMessage = L10n.format("status.unlocked", snapshot.entries.count)
-        } catch {
-            diagnosticLastErrorKind = .unlockFailed
-            unlockPasswordFocusRequest += 1
-            statusMessage = error.localizedDescription
+        guard !backendBusy else { return }
+        let request = vaultRequest()
+        let password = masterPassword
+        statusMessage = L10n.text("status.unlocking")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let loaded = try await loadSnapshot(request)
+                guard !unlocked else { return }
+                applySnapshot(loaded)
+                restoreCursor(for: request.path)
+                unlocked = true
+                sessionPassword = password
+                startPasskeyIpcServer()
+                startIdleLockMonitor()
+                rememberCurrentVault()
+                masterPassword = ""
+                diagnosticLastErrorKind = nil
+                statusMessage = L10n.format("status.unlocked", loaded.snapshot.entries.count)
+            } catch {
+                diagnosticLastErrorKind = .unlockFailed
+                unlockPasswordFocusRequest += 1
+                statusMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1007,10 +878,7 @@ final class AppModel: ObservableObject {
                     .contains { $0.contains(query) }
             }
         }
-        focusedEntryID = nil
         selectedEntryID = nil
-        selectedDetail = nil
-        detailRevealed = false
         if showStatus {
             statusMessage = query.isEmpty
                 ? L10n.format("status.search_count", visibleEntries.count)
@@ -1021,10 +889,7 @@ final class AppModel: ObservableObject {
     func resetList() {
         searchQuery = ""
         visibleEntries = entries
-        focusedEntryID = nil
         selectedEntryID = nil
-        selectedDetail = nil
-        detailRevealed = false
         statusMessage = L10n.format("status.search_count", entries.count)
     }
 
@@ -1033,339 +898,81 @@ final class AppModel: ObservableObject {
     }
 
     func copyUsername() {
-        guard let value = selectedDetail?.username, !value.isEmpty else { return }
+        guard let value = selectedDetail?.username, !value.isEmpty else { return noValueToast() }
         copyWithOwnedClear(value, label: L10n.text("copy.username"))
     }
 
     func copyURL() {
-        guard let value = selectedDetail?.url, !value.isEmpty else { return }
+        guard let value = selectedDetail?.url, !value.isEmpty else { return noValueToast() }
         copyWithOwnedClear(value, label: L10n.text("copy.website"))
     }
 
     func copyPassword() {
         guard unlocked, let selectedEntryID else { return }
-        do {
-            let request = ShowEntryRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                selector_kind: "id",
-                selector_value: selectedEntryID,
-                reveal_password: true
-            )
-            let detail = try backend.showEntry(request)
-            guard let password = detail.password, !password.isEmpty else { return }
+        let request = ShowEntryRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            selector_kind: "id",
+            selector_value: selectedEntryID,
+            reveal_password: true
+        )
+        perform({ try $0.showEntry(request) }) { [weak self] detail in
+            guard let self else { return }
+            guard let password = detail.password, !password.isEmpty else { return noValueToast() }
             copyWithOwnedClear(password, label: L10n.text("copy.password"))
             minimizeAfterPasswordCopyIfEnabled()
-        } catch {
-            statusMessage = error.localizedDescription
         }
     }
 
     func copyTotp() {
-        guard unlocked, let selectedEntryID, selectedDetail?.has_totp == true else { return }
-        do {
-            let request = TotpRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                selector_kind: "id",
-                selector_value: selectedEntryID
-            )
-            let code = try backend.totpCode(request)
-            copyWithOwnedClear(code.code, label: L10n.text("copy.verification_code"))
-        } catch {
-            statusMessage = error.localizedDescription
+        guard unlocked, let selectedEntryID else { return }
+        guard selectedDetail?.has_totp == true else { return noValueToast() }
+        let request = TotpRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            selector_kind: "id",
+            selector_value: selectedEntryID
+        )
+        perform({ try $0.totpCode(request) }) { [weak self] code in
+            self?.copyWithOwnedClear(code.code, label: L10n.text("copy.verification_code"))
         }
     }
 
+    /// Non-secret details come from the unlock snapshot; only revealing the password reopens the vault.
     func loadSelectedDetail(revealPassword: Bool) {
         guard unlocked, let selectedEntryID else { return }
-        do {
-            let request = ShowEntryRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                selector_kind: "id",
-                selector_value: selectedEntryID,
-                reveal_password: revealPassword
-            )
-            selectedDetail = try backend.showEntry(request)
-            detailRevealed = revealPassword
+        guard revealPassword else {
+            showCachedDetail()
+            return
+        }
+        let request = ShowEntryRequest(
+            path: vaultPath,
+            password: currentPasswordForSession(),
+            key_file: optionalKeyFilePath(),
+            selector_kind: "id",
+            selector_value: selectedEntryID,
+            reveal_password: true
+        )
+        perform({ try $0.showEntry(request) }) { [weak self] detail in
+            // The user may have moved to another entry while the vault was opening.
+            guard let self, self.selectedEntryID == detail.id else { return }
+            selectedDetail = detail
+            detailRevealed = true
             statusMessage = L10n.text("status.details_loaded")
-        } catch {
-            statusMessage = error.localizedDescription
         }
-    }
-
-    func preparePasskeyAssertion(for passkey: PasskeyMetadata) {
-        guard unlocked else { return }
-        guard externalPasskeyApprovalLifecycle.activeLease == nil else {
-            statusMessage = L10n.text("browser_signin.waiting")
-            return
-        }
-        passkeyApprovalSource = "local test"
-        selectedPasskeyForSign = passkey
-        passkeyOrigin = "https://\(passkey.rp_id)"
-        passkeyChallenge = "anahtar-local-challenge-\(UUID().uuidString)"
-        showPasskeyApprovalSheet = true
-    }
-
-    func handleExternalPasskeyAssertion(
-        _ request: ExternalPasskeyIpcRequest,
-        reply: @escaping (ExternalPasskeyIpcResponse) -> Void
-    ) {
-        guard unlocked else {
-            reply(externalPasskeyError(id: request.id, kind: "locked", message: "Anahtar is locked."))
-            return
-        }
-        guard externalPasskeyApprovalLifecycle.activeLease == nil else {
-            reply(externalPasskeyError(id: request.id, kind: "request_in_progress", message: "Another passkey request is awaiting approval."))
-            return
-        }
-        guard request.type == "anahtar.passkey.assert" else {
-            reply(externalPasskeyError(id: request.id, kind: "invalid_request", message: "Unsupported request type."))
-            return
-        }
-        let candidates = passkeys.filter { passkey in
-            passkey.supported
-                && passkey.rp_id == request.params.rpId
-                && (request.params.credentialId == nil || passkey.credential_id == request.params.credentialId)
-        }
-        guard candidates.count == 1, let passkey = candidates.first else {
-            reply(externalPasskeyError(id: request.id, kind: "credential_not_found", message: "No matching passkey credential."))
-            return
-        }
-
-        let lease: PasskeyApprovalLease
-        switch externalPasskeyApprovalLifecycle.begin(requestID: request.id) {
-        case let .accepted(acceptedLease):
-            lease = acceptedLease
-        case .requestInProgress:
-            reply(externalPasskeyError(id: request.id, kind: "request_in_progress", message: "Another passkey request is awaiting approval."))
-            return
-        case .invalidRequestID:
-            reply(externalPasskeyError(id: request.id, kind: "invalid_request", message: "Invalid passkey request ID."))
-            return
-        }
-        let deadlineWorkItem = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.expireExternalPasskeyApproval(lease: lease)
-            }
-        }
-        pendingExternalPasskeyApproval = PendingExternalPasskeyApproval(
-            lease: lease,
-            request: request,
-            passkey: passkey,
-            reply: reply,
-            deadlineWorkItem: deadlineWorkItem
-        )
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.externalPasskeyApprovalTimeout, execute: deadlineWorkItem)
-        passkeyApprovalSource = "native messaging host"
-        selectedPasskeyForSign = passkey
-        passkeyOrigin = request.params.origin
-        passkeyChallenge = request.params.challenge
-        showPasskeyApprovalSheet = true
-        statusMessage = L10n.text("browser_signin.review")
-    }
-
-    func confirmPasskeyAssertion() {
-        guard unlocked else { return }
-        let externalApproval = pendingExternalPasskeyApproval
-        if let externalApproval, !externalPasskeyApprovalLifecycle.isAwaiting(externalApproval.lease) {
-            return
-        }
-        guard let passkey = externalApproval?.passkey ?? selectedPasskeyForSign else { return }
-        let challenge = (externalApproval?.request.params.challenge ?? passkeyChallenge)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let origin = (externalApproval?.request.params.origin ?? passkeyOrigin)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !challenge.isEmpty, !origin.isEmpty else {
-            statusMessage = L10n.text("browser_signin.incomplete")
-            return
-        }
-        if let externalApproval {
-            guard externalPasskeyApprovalLifecycle.beginSigning(externalApproval.lease) else { return }
-            externalApproval.deadlineWorkItem.cancel()
-        }
-        do {
-            let response = try backend.assertPasskey(PasskeyAssertionFfiRequest(
-                path: vaultPath,
-                password: currentPasswordForSession(),
-                key_file: optionalKeyFilePath(),
-                rp_id: passkey.rp_id,
-                origin: origin,
-                challenge: challenge,
-                credential_id: passkey.credential_id.isEmpty ? nil : passkey.credential_id,
-                client_data_json: externalApproval?.request.params.clientDataJSON,
-                backup_dir: nil,
-                no_backup: false
-            ))
-            statusMessage = L10n.text("browser_signin.approved")
-            do {
-                passkeys = try backend.listPasskeys(vaultRequest())
-            } catch {
-                statusMessage = L10n.text("browser_signin.approved_refresh_failed")
-            }
-            if let externalApproval {
-                _ = completeExternalPasskeyApproval(
-                    lease: externalApproval.lease,
-                    response: ExternalPasskeyIpcResponse(
-                        id: externalApproval.request.id,
-                        ok: true,
-                        data: ExternalPasskeyAssertionData(
-                            credentialId: response.credential_id,
-                            authenticatorData: response.authenticator_data,
-                            clientDataJSON: response.client_data_json,
-                            signature: response.signature,
-                            userHandle: response.user_handle,
-                            signatureCounter: response.signature_counter
-                        ),
-                        error: nil
-                    )
-                )
-            } else {
-                clearPasskeyApprovalPresentation()
-            }
-            diagnosticLastErrorKind = nil
-        } catch {
-            if let externalApproval {
-                _ = completeExternalPasskeyApproval(
-                    lease: externalApproval.lease,
-                    response: externalPasskeyError(id: externalApproval.request.id, kind: "assertion_failed", message: error.localizedDescription)
-                )
-            }
-            diagnosticLastErrorKind = .assertionFailed
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    func cancelPasskeyAssertion() {
-        if let externalApproval = pendingExternalPasskeyApproval {
-            _ = completeExternalPasskeyApproval(
-                lease: externalApproval.lease,
-                response: externalPasskeyError(id: externalApproval.request.id, kind: "cancelled", message: "Passkey assertion was cancelled.")
-            )
-            return
-        }
-        clearPasskeyApprovalPresentation()
-    }
-
-    func cancelExternalPasskeyAssertionForDisconnectedPeer(requestID: String) {
-        guard let externalApproval = pendingExternalPasskeyApproval,
-              externalApproval.request.id == requestID,
-              externalPasskeyApprovalLifecycle.isAwaiting(externalApproval.lease)
-        else {
-            return
-        }
-        _ = completeExternalPasskeyApproval(
-            lease: externalApproval.lease,
-            response: externalPasskeyError(id: requestID, kind: "request_disconnected", message: "The browser passkey request was disconnected.")
-        )
-        statusMessage = L10n.text("browser_signin.ended")
-    }
-
-    @discardableResult
-    func cancelExternalPasskeyAssertionForNativeCancellation(requestID: String) -> Bool {
-        guard let externalApproval = pendingExternalPasskeyApproval,
-              externalApproval.request.id == requestID,
-              externalPasskeyApprovalLifecycle.isAwaiting(externalApproval.lease)
-        else {
-            return false
-        }
-        return completeExternalPasskeyApproval(
-            lease: externalApproval.lease,
-            response: externalPasskeyError(id: requestID, kind: "cancelled", message: "Passkey assertion was cancelled.")
-        )
-    }
-
-    private func expireExternalPasskeyApproval(lease: PasskeyApprovalLease) {
-        guard let externalApproval = pendingExternalPasskeyApproval,
-              externalApproval.lease == lease,
-              externalPasskeyApprovalLifecycle.isAwaiting(lease)
-        else {
-            return
-        }
-        _ = completeExternalPasskeyApproval(
-            lease: lease,
-            response: externalPasskeyError(id: externalApproval.request.id, kind: "approval_timeout", message: "Passkey approval timed out.")
-        )
-        statusMessage = L10n.text("browser_signin.timed_out")
-    }
-
-    @discardableResult
-    private func completeExternalPasskeyApproval(lease: PasskeyApprovalLease, response: ExternalPasskeyIpcResponse) -> Bool {
-        guard let externalApproval = pendingExternalPasskeyApproval,
-              externalApproval.lease == lease,
-              externalPasskeyApprovalLifecycle.finish(lease)
-        else {
-            return false
-        }
-        externalApproval.deadlineWorkItem.cancel()
-        pendingExternalPasskeyApproval = nil
-        clearPasskeyApprovalPresentation()
-        externalApproval.reply(response)
-        return true
-    }
-
-    private func clearPasskeyApprovalPresentation() {
-        selectedPasskeyForSign = nil
-        passkeyChallenge = ""
-        passkeyOrigin = ""
-        passkeyApprovalSource = "local test"
-        showPasskeyApprovalSheet = false
-    }
-
-    private func externalPasskeyError(id: String, kind: String, message: String) -> ExternalPasskeyIpcResponse {
-        ExternalPasskeyIpcResponse(
-            id: id,
-            ok: false,
-            data: nil,
-            error: ExternalPasskeyIpcError(kind: kind, message: message)
-        )
-    }
-
-    private func startPasskeyIpcServer() {
-        stopPasskeyIpcServer()
-#if DEBUG || ANAHTAR_BROWSER_SIGNIN_PREVIEW
-        do {
-            let session = try PasskeyIpcSession.establish()
-            let server = PasskeyIpcServer(model: self, sessionToken: session.token)
-            guard server.start() else {
-                session.invalidate()
-                diagnosticLastErrorKind = .transportUnavailable
-                statusMessage = L10n.text("error.browser_signin")
-                return
-            }
-            passkeyIpcSession = session
-            passkeyIpcServer = server
-        } catch {
-            diagnosticLastErrorKind = .transportUnavailable
-            statusMessage = L10n.text("error.browser_signin")
-        }
-#endif
-    }
-
-    private func stopPasskeyIpcServer(allowPendingResponses: Bool = false) {
-        passkeyIpcServer?.stop(allowPendingResponses: allowPendingResponses)
-        passkeyIpcServer = nil
-        passkeyIpcSession?.invalidate()
-        passkeyIpcSession = nil
-    }
-
-    func focusEntry(_ entryID: String) {
-        focusedEntryID = entryID
     }
 
     func selectEntry(_ entryID: String) {
-        focusedEntryID = entryID
         selectedEntryID = entryID
+        focus = .items
     }
 
     func selectAdjacentEntry(delta: Int) {
         let candidates = filteredEntries
         guard !candidates.isEmpty else { return }
-        let currentID = focusedEntryID ?? selectedEntryID
+        let currentID = selectedEntryID
         let currentIndex = currentID.flatMap { id in candidates.firstIndex { $0.id == id } }
         let nextIndex: Int
         if let currentIndex {
@@ -1373,18 +980,32 @@ final class AppModel: ObservableObject {
         } else {
             nextIndex = delta < 0 ? candidates.count - 1 : 0
         }
-        let nextEntryID = candidates[nextIndex].id
-        focusedEntryID = nextEntryID
-        selectedEntryID = nextEntryID
+        selectedEntryID = candidates[nextIndex].id
     }
 
     func openSelectedEntryDetail() {
-        guard let entryID = focusedEntryID ?? selectedEntryID else { return }
-        let previousEntryID = selectedEntryID
-        selectedEntryID = entryID
-        if previousEntryID == entryID {
-            loadSelectedDetail(revealPassword: false)
+        guard selectedEntryID != nil else { return }
+        detailWindowRequest += 1
+    }
+
+    func setKeymap(_ keymap: Keymap) {
+        self.keymap = keymap
+        KeymapPreferences.save(keymap)
+    }
+
+    /// Puts the cursor back where it was when this vault was last locked; otherwise the first item.
+    func restoreCursor(for path: String) {
+        let saved = savedCursors[path]
+        var group = saved?.group ?? .allEntries
+        if case let .group(groupPath) = group, !groups.contains(where: { normalizeGroupPath($0.path) == groupPath }) {
+            group = .allEntries
         }
+        selectedGroupSelection = group
+        let candidates = filteredEntries
+        let entryID = saved?.entryID.flatMap { id in candidates.contains { $0.id == id } ? id : nil }
+        selectedEntryID = entryID ?? candidates.first?.id
+        focus = saved?.focus ?? .items
+        showCachedDetail()
     }
 
     func copyValue(_ value: String, label: String) {
@@ -1392,13 +1013,11 @@ final class AppModel: ObservableObject {
         copyWithOwnedClear(value, label: label)
     }
 
-    func focusDetailAttribute() {
-        detailFocusRequest += 1
-    }
-
     func focusSearch() {
         guard unlocked else { return }
-        searchFocusRequest += 1
+        focus = .search
+        // ⌘F from the detail window brings the main window forward.
+        DetailWindowRegistry.mainWindow?.makeKeyAndOrderFront(nil)
     }
 
     func lockVault(automatic: Bool = false) {
@@ -1410,19 +1029,30 @@ final class AppModel: ObservableObject {
             )
         }
         stopPasskeyIpcServer(allowPendingResponses: true)
+        if unlocked {
+            savedCursors[vaultPath] = SavedCursor(
+                focus: focus == .items ? .items : .groups,
+                group: selectedGroupSelection,
+                entryID: selectedEntryID
+            )
+        }
+        sessionGeneration += 1
         unlocked = false
         masterPassword = ""
         sessionPassword = ""
+        entryDetails = [:]
+        recycleBinPath = nil
+        vaultFingerprint = nil
         entries = []
         visibleEntries = []
         groups = []
         passkeys = []
         searchQuery = ""
         selectedGroup = nil
-        focusedEntryID = nil
         selectedEntryID = nil
         selectedDetail = nil
         detailRevealed = false
+        focus = .items
         selectedPasskeyForSign = nil
         showPasskeyApprovalSheet = false
         passkeyChallenge = ""
@@ -1440,81 +1070,37 @@ final class AppModel: ObservableObject {
             : L10n.text("status.locked")
     }
 
-    func refresh() {
+    /// Reloads from disk. After a write conflict it keeps the status message and the selection,
+    /// so an open edit sheet can be saved again on top of the reloaded vault.
+    func refresh(afterConflict: Bool = false) {
         guard unlocked else {
             refreshBackendStatus()
             return
         }
-        do {
-            let snapshot = try backend.unlockSnapshot(vaultRequest())
-            entries = snapshot.entries
-            groups = snapshot.groups
-            passkeys = snapshot.passkeys
-            visibleEntries = snapshot.entries
-            focusedEntryID = nil
-            selectedEntryID = nil
-            selectedDetail = nil
-            detailRevealed = false
-            statusMessage = L10n.format("status.refreshed", entries.count)
-        } catch {
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    private func minimizeAfterPasswordCopyIfEnabled() {
-        guard minimizeAfterPasswordCopy else { return }
-        DispatchQueue.main.async {
-            let window = NSApp.mainWindow
-                ?? NSApp.windows.first(where: { $0.isKeyWindow && !($0 is NSPanel) })
-            window?.miniaturize(nil)
-        }
-    }
-
-    private func copyWithOwnedClear(_ value: String, label: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
-        clipboardClearTimer?.invalidate()
-        clipboardClearTimer = nil
-        guard let clearAfter = clipboardClearInterval.seconds else {
-            ownedClipboardValue = nil
-            statusMessage = L10n.format("status.copied_no_clear", label)
-            return
-        }
-        ownedClipboardValue = value
-        scheduleClipboardClear(after: clearAfter)
-        statusMessage = L10n.format(
-            "status.copied_clear",
-            label,
-            L10n.clipboardInterval(clipboardClearInterval)
-        )
-    }
-
-    private func scheduleClipboardClear(after seconds: TimeInterval) {
-        clipboardClearTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.clearClipboardIfOwned()
+        let request = vaultRequest()
+        let generation = sessionGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let loaded = try await loadSnapshot(request)
+                guard generation == sessionGeneration else { return }
+                applySnapshot(loaded)
+                if let selectedEntryID, entryDetails[selectedEntryID] != nil {
+                    showCachedDetail()
+                } else {
+                    selectedEntryID = nil
+                    selectedDetail = nil
+                    detailRevealed = false
+                }
+                if !afterConflict {
+                    statusMessage = L10n.format("status.refreshed", entries.count)
+                }
+            } catch {
+                guard generation == sessionGeneration else { return }
+                statusMessage = error.localizedDescription
             }
         }
     }
-
-    private func clearClipboardIfOwned() {
-        guard let ownedClipboardValue else { return }
-        let pasteboard = NSPasteboard.general
-        if pasteboard.string(forType: .string) == ownedClipboardValue {
-            pasteboard.clearContents()
-            statusMessage = L10n.text("status.clipboard_cleared")
-        }
-        self.ownedClipboardValue = nil
-        clipboardClearTimer = nil
-    }
-
-    private func clearClipboardTimer() {
-        clipboardClearTimer?.invalidate()
-        clipboardClearTimer = nil
-        ownedClipboardValue = nil
-    }
-
 
     private func emptyToNil(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1527,7 +1113,7 @@ final class AppModel: ObservableObject {
             : L10n.text("status.saved_backup")
     }
 
-    private func confirm(title: String, message: String) -> Bool {
+    func confirm(title: String, message: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -1551,15 +1137,15 @@ final class AppModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func vaultRequest() -> VaultRequest {
+    func vaultRequest() -> VaultRequest {
         VaultRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath())
     }
 
-    private func currentPasswordForSession() -> String {
+    func currentPasswordForSession() -> String {
         unlocked ? sessionPassword : masterPassword
     }
 
-    private func optionalKeyFilePath() -> String? {
+    func optionalKeyFilePath() -> String? {
         let trimmed = keyFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -1603,4 +1189,10 @@ final class AppModel: ObservableObject {
         }
         return panel.runModal() == .OK ? panel.url : nil
     }
+}
+
+struct SavedCursor {
+    let focus: KeyContext
+    let group: GroupSelection
+    let entryID: String?
 }

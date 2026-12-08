@@ -1,63 +1,45 @@
-# Safari/macOS AutoFill Provider Feasibility (Passkeys)
+# Safari/macOS AutoFill Provider
 
-Status: evaluation draft
+Status: implementation started — password AutoFill foundation slice complete; signed production integration pending
 
-## Question
+## Scope
 
-Can Anahtar be integrated as a Safari WebAuthn credential source via Safari AutoFill / macOS credential providers without first shipping a browser extension?
+Anahtar native macOS Password AutoFill is implemented as a separate AuthenticationServices track. It is intended for Safari and compatible macOS apps that use Apple's credential-provider extension surface.
 
-## Current evidence snapshot
+This track is separate from:
 
-- This project currently has native passkey creation/signing in Rust and local approval UX in Swift.
-- Browser integration is currently planned around native messaging hosts (Chrome/Firefox).
-- No macOS App Extension target or AutoFill provider is present today.
+- passkey/WebAuthn assertion integration;
+- Chrome/Firefox login autofill, which remains a browser-extension feature;
+- Chrome's `webAuthenticationProxy`, which remains passkey-only.
 
-## Feasibility dimensions
+## Completed foundation slice
 
-### Technical feasibility
+- Added `AnahtarCredentialProvider` SwiftPM target.
+- Added compile-checked `ASCredentialProviderViewController` shell using the macOS 13-compatible callback surface.
+- Added bounded AutoFill list/provide broker contracts in `AutoFillBrokerContract.swift`.
+- Ensured list candidates have no password field.
+- Added Rust exact-host candidate listing and selected-credential operations in `crates/anahtar-core/src/autofill.rs`.
+- Added provider Info.plist and entitlement templates.
+- Added bundle validation script and deterministic contract harness.
+- Kept the provider fail-closed and out of the unsigned alpha app bundle.
 
-1. **Platform availability**
-   - AutoFill providers require a credential provider extension and an app extension lifecycle.
-   - Likely requires iOS/iCloud/ASCredentialProvider integration patterns not yet present in Anahtar.
+## Remaining implementation slices
 
-2. **Credential model fit**
-   - Passkey UX in Safari leans on platform-level APIs (e.g., credential provider services) with specific entitlement and UX expectations.
-   - Anahtar’s current Rust-signature flow is compatible, but would need adaptation to ASCredentialProvider request/response envelopes.
+1. Replace the fail-closed provider shell with the signed XPC broker client.
+2. Add app-owned endpoint handlers backed by the open Rust database session.
+3. Add session-scoped identity publication and stale-identity invalidation.
+4. Implement interactive locked-vault activation/retry without collecting the master password in the extension.
+5. Build and embed a real `.appex` target through a canonical macOS packaging path.
+6. Run Safari and compatible-app real-surface tests.
+7. Complete Developer ID signing, notarization, clean-machine enablement, update, and rollback tests.
 
-3. **Approval UX**
-   - Anahtar policy requires explicit per-assertion approval.
-   - Need to decide whether AutoFill UX can safely surface the same explicit confirmation before each signature.
+## Security gates
 
-4. **Packaging complexity**
-   - Requires app + app extension entitlements, signing, notarization, and distribution updates.
-   - Adds build/test matrix for macOS sandboxed extension environments.
+- Rust remains the KDBX authority.
+- Candidate listing contains only exact host, title, username, and opaque identity ID.
+- Passwords are returned only for the selected identity and are never stored in the system identity index.
+- The extension never unlocks the vault or handles the master password.
+- Exact-host matching is fail-closed; no parent-domain or subdomain guessing.
+- Unsigned alpha artifacts do not claim native AutoFill support.
 
-### Security/risk dimension
-
-- Strong: local private key stays in KDBX protected field.
-- Risk: broader credential-provider attack surface if entitlement and extension IDs are misconfigured.
-- UX risk: bypassing existing explicit approval path if delegated to Safari-level chooser.
-
-### Operational feasibility
-
-- Requires new build artifacts and release pipeline changes.
-- New test matrix: macOS versions, Safari versions, and extension runtime behavior.
-- Possibly higher support burden than native messaging MVP.
-
-## Recommendation
-
-1. De-prioritize for initial phase.
-2. Keep this as a separate later milestone after:
-   - local signing harness is stable,
-   - Chrome/Firefox native messaging flow is implemented,
-   - approval semantics are proven in real browser assertions.
-3. Re-open with prototype once the above passes and a clear threat model for AutoFill delegation is written.
-
-## Packaging checklist (if implemented later)
-
-- [ ] Add app extension target with required entitlements.
-- [ ] Add secure host/extension signing and notarization path.
-- [ ] Define AutoFill extension message envelope and verify signing fields.
-- [ ] Add explicit user consent hook in Anahtar app for provider-originated requests.
-- [ ] Add fallback/feature-flag path for environments without Safari provider support.
-- [ ] Add release notes for manual migration + extension trust expectations.
+Detailed execution plan: `plans/macos-native-autofill-credential-provider.md`.

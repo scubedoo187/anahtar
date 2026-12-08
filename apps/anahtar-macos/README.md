@@ -29,6 +29,19 @@ The local bundle is unsigned and intended for alpha smoke testing only. Producti
 
 A production XPC boundary requires a launchd-managed broker because an anonymous `NSXPCListenerEndpoint` cannot be serialized to a descriptor file. `AnahtarPasskeyXpcProtocol` currently contains only the shared bounded-data XPC contracts and an in-memory broker state machine; it does not start a broker or assert caller identities. Developer ID-dependent helper signing, LaunchAgent installation, and notarization are explicitly deferred. See `plans/passkey-xpc-production-boundary.md`.
 
+## Native macOS Password AutoFill slice
+
+`AnahtarCredentialProvider` is now a compile-checked, fail-closed `ASCredentialProviderViewController` target. Its shared `AutoFillBrokerContract` contains bounded list/provide messages; list metadata never contains a password. The extension is not embedded in the unsigned alpha `.app` and does not collect the master password. The production path remains blocked on the signed XPC broker and final extension signing identifiers.
+
+The extension bundle templates are in `credential-provider/`. Validate a future `.appex` with:
+
+```bash
+apps/anahtar-macos/scripts/check-credential-provider-bundle.sh \
+  /path/to/AnahtarCredentialProvider.appex
+```
+
+See `plans/macos-native-autofill-credential-provider.md` for the implementation sequence and Safari real-surface gates.
+
 Run the no-XCTest broker and local-IPC state harnesses with:
 
 ```bash
@@ -42,7 +55,30 @@ ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
   swift run --package-path apps/anahtar-macos AnahtarIdleLockHarness
 ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
   swift run --package-path apps/anahtar-macos AnahtarDiagnosticsHarness
+ANAHTAR_RUST_TARGET=aarch64-apple-darwin \
+  swift run --package-path apps/anahtar-macos AnahtarKeymapHarness
 ```
+
+## Keyboard shortcuts
+
+The main window has two panes, folders and items; item details open in a separate window. Keys match the physical key position, so they keep working with a Korean or other non-Latin input source. Letters always type normally in text fields, sheets and alerts.
+
+| Where | Key | Action |
+|---|---|---|
+| Folders, items | `j` / `↓`, `k` / `↑` | Move down / up |
+| Folders, items | `g g`, `G` | First / last |
+| Items | `h` / `←` | Go to folders |
+| Folders | `l` / `→` / `Enter` | Go to items (moving between folders filters items right away) |
+| Items | `Enter` | Copy password |
+| Items | `⌃Enter` | Copy username |
+| Items | `⌘Enter` | Open the detail window (raises it if already open) |
+| Items, detail | `t`, `y` | Copy verification code, website |
+| Items, detail | `e`, `d d` | Edit (sheet on the main window), move to trash (asks first; cursor moves to the next item) |
+| Items | `a` | New item |
+| Folders, items | `/` or `⌘F` | Search; `Enter` or `↓` jumps to the first result, `Esc` returns to the list |
+| Detail | `j` / `k`, `Enter`, `Space`, `Esc` | Move between rows, copy the row, show or hide the password, close |
+
+Two-key sequences (`g g`, `d d`) wait 0.8 s for the second key. Copying an empty value leaves the clipboard unchanged and shows a short notice. Every key above except the arrows, `Esc` and menu shortcuts such as `⌘F` can be changed in `Settings › Keyboard`; changes are checked for conflicts within the same pane and stored in `UserDefaults` (only keys that differ from the defaults). After unlocking, the cursor returns to the folder and item it was on when that vault was last locked during this app session.
 
 ## Global focus shortcut
 
@@ -75,9 +111,11 @@ From the locked screen or `File > New Vault…` (`⌘N`), Anahtar can create a p
 - Rust FFI bridge for unlock, item/folder management, verification codes, security checks, and writes.
 - Clipboard copy uses `NSPasteboard` and clears only if Anahtar still owns the clipboard value.
 - Writes go through Rust `AnahtarService`.
-- Entry add/edit use verified in-place writes without full-file backups.
-- Entry delete is a soft delete: the entry is moved to the default `Trash` group, creating that group on first use.
-- Group-level operations still use safe in-place backup behavior.
+- Every write is a verified in-place write with a full-file backup in `anahtar-backups/`; only the newest 10 backups per vault are kept.
+- Writes refuse to run if the vault file changed on disk since Anahtar last loaded it (sync clients, KeePassXC); the app reloads instead.
+- Editing an item and changing its folder is saved in one write.
+- Entry delete is a soft delete into the KDBX recycle bin, so KeePassXC/Strongbox see the same bin. A vault without one gets a `Recycle Bin` folder on first delete (an existing top-level `Trash` folder from earlier alpha builds is adopted instead). Recycle-bin items are hidden from All Items and from AutoFill.
+- Vault access runs on one serial background queue; selecting an item uses details already loaded at unlock, and only revealing/copying a password or code reopens the vault.
 
 ## Safety reminders
 

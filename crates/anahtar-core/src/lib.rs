@@ -7,6 +7,7 @@
 mod internal;
 
 pub mod audit;
+pub mod autofill;
 pub mod credentials;
 pub mod entries;
 pub mod errors;
@@ -20,6 +21,7 @@ pub mod types;
 pub mod write;
 
 pub use audit::*;
+pub use autofill::*;
 pub use credentials::*;
 pub use entries::*;
 pub use errors::*;
