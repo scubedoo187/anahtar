@@ -240,3 +240,34 @@
 "error.browser_signin" = "Anahtar couldn't complete the browser sign-in request.";
 "error.no_response" = "Anahtar didn't receive a response. Restart the app and try again.";
 "error.incomplete_response" = "Anahtar received an incomplete response. Restart the app and try again.";
+
+/* Keyboard settings */
+"settings.general_tab" = "General";
+"keyboard.tab" = "Keyboard";
+"keyboard.change" = "Change";
+"keyboard.reset" = "Reset";
+"keyboard.reset_all" = "Reset All to Defaults";
+"keyboard.press_key" = "Press a key…";
+"keyboard.fixed_note" = "Arrow keys, Esc, ⌘F, and other menu shortcuts always work and can't be changed. To set a two-key shortcut such as D D, press the second key right after the first.";
+"keyboard.error.reserved" = "This key is fixed and can't be used here. Try another key.";
+"keyboard.error.types_text" = "This key would type text in the search field. Try a key with ⌘, ⌃, or ⌥.";
+"keyboard.error.conflict" = "Already used by “%@”.";
+"keyboard.error.unsupported" = "This key can't be used. Try another key.";
+"keyboard.action.moveDown" = "Move down";
+"keyboard.action.moveUp" = "Move up";
+"keyboard.action.moveFirst" = "Go to first item";
+"keyboard.action.moveLast" = "Go to last item";
+"keyboard.action.focusGroups" = "Go to groups";
+"keyboard.action.focusItems" = "Go to items";
+"keyboard.action.copyPassword" = "Copy password";
+"keyboard.action.copyUsername" = "Copy username";
+"keyboard.action.openDetail" = "Open item";
+"keyboard.action.editItem" = "Edit item";
+"keyboard.action.trashItem" = "Move item to Trash";
+"keyboard.action.copyCode" = "Copy verification code";
+"keyboard.action.copyURL" = "Copy website address";
+"keyboard.action.newItem" = "New item";
+"keyboard.action.focusSearch" = "Search";
+"keyboard.action.searchToItems" = "Go from search to results";
+"keyboard.action.detailCopyRow" = "Copy selected field";
+"keyboard.action.detailToggleReveal" = "Show or hide selected field";
