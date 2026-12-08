@@ -271,3 +271,5 @@
 "keyboard.action.searchToItems" = "Go from search to results";
 "keyboard.action.detailCopyRow" = "Copy selected field";
 "keyboard.action.detailToggleReveal" = "Show or hide selected field";
+/* Detail window */
+"detail.window.copy_hint" = "Press Return to copy.";

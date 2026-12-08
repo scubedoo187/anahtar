@@ -271,3 +271,5 @@
 "keyboard.action.searchToItems" = "검색에서 결과로 이동";
 "keyboard.action.detailCopyRow" = "선택한 필드 복사";
 "keyboard.action.detailToggleReveal" = "선택한 필드 보기/숨기기";
+/* Detail window */
+"detail.window.copy_hint" = "Return 키를 누르면 복사합니다.";

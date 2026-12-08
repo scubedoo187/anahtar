@@ -15,6 +15,12 @@ struct AnahtarApp: App {
             AnahtarCommands(model: model)
         }
 
+        Window(L10n.text("detail.title"), id: DetailWindowView.windowID) {
+            DetailWindowView()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 460, height: 520)
+
         Settings {
             AnahtarSettingsView()
                 .environmentObject(model)
