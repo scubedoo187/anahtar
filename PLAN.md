@@ -27,12 +27,13 @@ crates/
   anahtar-cli/    # CLI product surface, prompts, config, printing, clipboard
 ```
 
-Recommended GUI call path:
+Recommended GUI call path (native macOS app; the Tauri prototype was removed and lives in git history):
 
 ```text
-GUI/Tauri command layer
-  -> anahtar-app::AnahtarService
-    -> anahtar-core
+apps/anahtar-macos (SwiftUI, serial background queue)
+  -> anahtar-ffi (JSON C ABI)
+    -> anahtar-app::AnahtarService
+      -> anahtar-core
 ```
 
 ## Canonical planning documents
@@ -72,7 +73,7 @@ Phase 6 may start because:
 
 Known accepted technical debt before Phase 6:
 
-- `anahtar-core` exposes module-specific public facades, but much of the physical implementation remains in `internal.rs` to preserve behavior during Phase 5.5. This is acceptable for GUI alpha because GUI should depend on `anahtar-app`, not internal core modules. A deeper internal physical split can happen later if core churn grows.
+- `anahtar-core` exposes module-specific public facades, but much of the physical implementation remains in `internal/mod.rs` to preserve behavior during Phase 5.5 (atomic writes and passkey signing/validation now live in `internal/atomic_write.rs` and `internal/passkey.rs`). This is acceptable for GUI alpha because GUI should depend on `anahtar-app`, not internal core modules. A deeper internal physical split can happen later if core churn grows.
 
 ## Standard verification
 
