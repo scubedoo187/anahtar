@@ -16,6 +16,10 @@
 "menu.refresh" = "새로 고침";
 "menu.security_check" = "보안 점검 실행";
 "menu.copy_support" = "지원 정보 복사";
+"settings.menubar_section" = "메뉴 막대";
+"settings.show_menubar_icon" = "메뉴 막대에 Anahtar 표시";
+"menubar.open" = "Anahtar 열기";
+"menubar.quit" = "Anahtar 종료";
 "menu.focus_search" = "검색으로 이동";
 
 "unlock.subtitle" = "나만의 키 보관함을 열어 저장된 계정과 암호를 안전하게 관리하세요.";

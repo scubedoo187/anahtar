@@ -16,6 +16,10 @@
 "menu.refresh" = "Refresh";
 "menu.security_check" = "Run Security Check";
 "menu.copy_support" = "Copy Support Information";
+"settings.menubar_section" = "Menu Bar";
+"settings.show_menubar_icon" = "Show Anahtar in the menu bar";
+"menubar.open" = "Open Anahtar";
+"menubar.quit" = "Quit Anahtar";
 "menu.focus_search" = "Focus Search";
 
 "unlock.subtitle" = "Open your password vault to view and manage your saved items.";

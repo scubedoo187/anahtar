@@ -177,10 +177,11 @@ final class DetailWindowController: ObservableObject {
                     if self?.model?.focus == .detail { self?.model?.focus = .items }
                 }
             },
+            // Keep the monitor on close: SwiftUI reopens the same NSWindow without re-running attach.
             center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.matcher.reset()
                     if self?.model?.focus == .detail { self?.model?.focus = .items }
-                    self?.detach()
                 }
             },
         ]

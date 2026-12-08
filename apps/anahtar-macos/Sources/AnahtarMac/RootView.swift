@@ -141,9 +141,17 @@ struct UnlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Anahtar")
-                .font(.largeTitle)
-                .fontWeight(.bold)
+            HStack(spacing: 10) {
+                if let logo = Bundle.module.image(forResource: "Logo") {
+                    Image(nsImage: logo)
+                        .resizable()
+                        .frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                }
+                Text("Anahtar")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+            }
             Text(L10n.text("unlock.subtitle"))
                 .foregroundStyle(.secondary)
 

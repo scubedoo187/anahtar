@@ -9,6 +9,7 @@ struct AnahtarSettingsView: View {
     @State private var isRecordingShortcut = false
     @State private var recorderError: String?
     @State private var appliedShortcutMessage: String?
+    @AppStorage(AnahtarMenuBarContent.visibleKey) private var showMenuBarIcon = true
 
     var body: some View {
         TabView {
@@ -34,6 +35,10 @@ struct AnahtarSettingsView: View {
                     .labelsHidden()
                     .frame(width: 180)
                 }
+            }
+
+            Section(L10n.text("settings.menubar_section")) {
+                Toggle(L10n.text("settings.show_menubar_icon"), isOn: $showMenuBarIcon)
             }
 
             Section(L10n.text("settings.security")) {
