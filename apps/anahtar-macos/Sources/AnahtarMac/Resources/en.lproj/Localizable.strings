@@ -257,7 +257,7 @@
 "keyboard.action.moveUp" = "Move up";
 "keyboard.action.moveFirst" = "Go to first item";
 "keyboard.action.moveLast" = "Go to last item";
-"keyboard.action.focusGroups" = "Go to groups";
+"keyboard.action.focusGroups" = "Go to folders";
 "keyboard.action.focusItems" = "Go to items";
 "keyboard.action.copyPassword" = "Copy password";
 "keyboard.action.copyUsername" = "Copy username";
@@ -270,6 +270,6 @@
 "keyboard.action.focusSearch" = "Search";
 "keyboard.action.searchToItems" = "Go from search to results";
 "keyboard.action.detailCopyRow" = "Copy selected field";
-"keyboard.action.detailToggleReveal" = "Show or hide selected field";
+"keyboard.action.detailToggleReveal" = "Show or hide password";
 /* Detail window */
 "detail.window.copy_hint" = "Press Return to copy.";

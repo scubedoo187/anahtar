@@ -186,9 +186,13 @@ final class DetailWindowController: ObservableObject {
         ]
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Pass only Sendable values into the main-actor hop; NSEvent itself is not Sendable.
-            let windowID = event.window.map(ObjectIdentifier.init)
+            let eventWindowID = event.window.map(ObjectIdentifier.init)
             let stroke = KeyStroke(keyCode: event.keyCode, modifiers: Self.modifiers(event.modifierFlags))
-            let handled = MainActor.assumeIsolated { self?.handle(stroke, from: windowID) == true }
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                // A key event without a window goes to the key window, same as the main-window router.
+                let windowID = eventWindowID ?? NSApp.keyWindow.map(ObjectIdentifier.init)
+                return self?.handle(stroke, from: windowID) == true
+            }
             return handled ? nil : event
         }
         if !model.unlocked {
@@ -214,7 +218,8 @@ final class DetailWindowController: ObservableObject {
     }
 
     private func handle(_ stroke: KeyStroke, from windowID: ObjectIdentifier?) -> Bool {
-        guard let window, windowID == ObjectIdentifier(window), window.isKeyWindow,
+        // Key events are already routed to the key window; matching the window is enough.
+        guard let window, windowID == ObjectIdentifier(window),
               window.attachedSheet == nil, NSApp.modalWindow == nil,
               let model, model.unlocked
         else { return false }

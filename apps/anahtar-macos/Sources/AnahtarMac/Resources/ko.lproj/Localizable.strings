@@ -257,7 +257,7 @@
 "keyboard.action.moveUp" = "위로 이동";
 "keyboard.action.moveFirst" = "첫 항목으로 이동";
 "keyboard.action.moveLast" = "마지막 항목으로 이동";
-"keyboard.action.focusGroups" = "그룹 목록으로 이동";
+"keyboard.action.focusGroups" = "폴더 목록으로 이동";
 "keyboard.action.focusItems" = "항목 목록으로 이동";
 "keyboard.action.copyPassword" = "암호 복사";
 "keyboard.action.copyUsername" = "사용자 이름 복사";
@@ -270,6 +270,6 @@
 "keyboard.action.focusSearch" = "검색";
 "keyboard.action.searchToItems" = "검색에서 결과로 이동";
 "keyboard.action.detailCopyRow" = "선택한 필드 복사";
-"keyboard.action.detailToggleReveal" = "선택한 필드 보기/숨기기";
+"keyboard.action.detailToggleReveal" = "암호 보기/숨기기";
 /* Detail window */
 "detail.window.copy_hint" = "Return 키를 누르면 복사합니다.";

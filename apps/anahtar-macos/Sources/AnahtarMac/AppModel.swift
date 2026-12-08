@@ -381,7 +381,6 @@ final class AppModel: ObservableObject {
         idleLockStatus = L10n.format("status.auto_lock_countdown", remaining / 60, remaining % 60)
     }
 
-    weak var mainWindow: NSWindow?
     var clipboardClearTimer: Timer?
     var ownedClipboardValue: String?
 
@@ -1018,7 +1017,7 @@ final class AppModel: ObservableObject {
         guard unlocked else { return }
         focus = .search
         // ⌘F from the detail window brings the main window forward.
-        mainWindow?.makeKeyAndOrderFront(nil)
+        DetailWindowRegistry.mainWindow?.makeKeyAndOrderFront(nil)
     }
 
     func lockVault(automatic: Bool = false) {

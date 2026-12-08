@@ -46,6 +46,7 @@ struct RootView: View {
                 .environmentObject(model)
         }
         .animation(.easeOut(duration: 0.18), value: model.toastMessage)
+        .modifier(DetailWindowOpener())
     }
 
     private var splitView: some View {
@@ -57,8 +58,7 @@ struct RootView: View {
         }
         .background(
             KeyEventMonitorView(active: true) { event, window in
-                model.mainWindow = window
-                return model.handleMainWindowKey(event, window: window)
+                model.handleMainWindowKey(event, window: window)
             }
             .frame(width: 0, height: 0)
         )
