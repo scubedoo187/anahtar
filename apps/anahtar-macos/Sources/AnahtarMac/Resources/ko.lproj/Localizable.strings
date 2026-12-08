@@ -239,3 +239,6 @@
 "error.browser_signin" = "브라우저 로그인 요청을 완료하지 못했습니다.";
 "error.no_response" = "응답을 받지 못했습니다. 앱을 다시 시작한 후 시도하세요.";
 "error.incomplete_response" = "완전한 응답을 받지 못했습니다. 앱을 다시 시작한 후 시도하세요.";
+
+/* Detail window */
+"detail.window.copy_hint" = "Return 키를 누르면 복사합니다.";

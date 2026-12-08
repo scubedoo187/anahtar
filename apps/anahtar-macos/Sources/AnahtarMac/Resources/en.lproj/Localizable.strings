@@ -239,3 +239,6 @@
 "error.browser_signin" = "Anahtar couldn't complete the browser sign-in request.";
 "error.no_response" = "Anahtar didn't receive a response. Restart the app and try again.";
 "error.incomplete_response" = "Anahtar received an incomplete response. Restart the app and try again.";
+
+/* Detail window */
+"detail.window.copy_hint" = "Press Return to copy.";
