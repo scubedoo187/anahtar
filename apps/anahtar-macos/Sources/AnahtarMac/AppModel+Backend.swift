@@ -16,7 +16,6 @@ extension AppModel {
         do {
             let loaded = try await loadSnapshot(vaultRequest())
             applySnapshot(loaded)
-            focusedEntryID = entryID
             selectedEntryID = entryID
             showCachedDetail()
         } catch {

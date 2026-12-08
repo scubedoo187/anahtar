@@ -9,6 +9,7 @@ import AnahtarIdleLock
 import AnahtarDiagnostics
 import AnahtarEntryDestination
 import AnahtarPasswordGenerator
+import AnahtarKeymap
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -69,7 +70,11 @@ final class AppModel: ObservableObject {
             selectedGroupSelection = newValue.map(GroupSelection.group) ?? .allEntries
         }
     }
-    @Published var focusedEntryID: String? = nil
+    /// Which pane the keyboard drives. The entry cursor is `selectedEntryID`.
+    @Published var focus: KeyContext = .items
+    @Published private(set) var keymap = KeymapPreferences.load()
+    /// Bumped to ask the main window to open (or raise) the detail window.
+    @Published var detailWindowRequest = 0
     @Published var selectedEntryID: String? = nil {
         didSet {
             if selectedEntryID != oldValue {
@@ -143,6 +148,8 @@ final class AppModel: ObservableObject {
     let backendQueue = DispatchQueue(label: "app.anahtar.backend", qos: .userInitiated)
     /// Bumped on lock so results that arrive from an older session are dropped.
     var sessionGeneration = 0
+    /// Cursor per vault path, kept in memory for this app session so unlock returns to it (N4).
+    var savedCursors: [String: SavedCursor] = [:]
     var entryDetails: [String: EntryDetail] = [:]
     var recycleBinPath: String?
     var vaultFingerprint: String?
@@ -774,11 +781,7 @@ final class AppModel: ObservableObject {
             vaultPath = path
             keyFilePath = ""
             applySnapshot(loaded)
-            selectedGroup = nil
-            focusedEntryID = nil
-            selectedEntryID = nil
-            selectedDetail = nil
-            detailRevealed = false
+            restoreCursor(for: path)
             unlocked = true
             sessionPassword = password
             startPasskeyIpcServer()
@@ -828,11 +831,7 @@ final class AppModel: ObservableObject {
                 let loaded = try await loadSnapshot(request)
                 guard !unlocked else { return }
                 applySnapshot(loaded)
-                selectedGroup = nil
-                focusedEntryID = nil
-                selectedEntryID = nil
-                selectedDetail = nil
-                detailRevealed = false
+                restoreCursor(for: request.path)
                 unlocked = true
                 sessionPassword = password
                 startPasskeyIpcServer()
@@ -864,10 +863,7 @@ final class AppModel: ObservableObject {
                     .contains { $0.contains(query) }
             }
         }
-        focusedEntryID = nil
         selectedEntryID = nil
-        selectedDetail = nil
-        detailRevealed = false
         if showStatus {
             statusMessage = query.isEmpty
                 ? L10n.format("status.search_count", visibleEntries.count)
@@ -878,10 +874,7 @@ final class AppModel: ObservableObject {
     func resetList() {
         searchQuery = ""
         visibleEntries = entries
-        focusedEntryID = nil
         selectedEntryID = nil
-        selectedDetail = nil
-        detailRevealed = false
         statusMessage = L10n.format("status.search_count", entries.count)
     }
 
@@ -954,19 +947,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func focusEntry(_ entryID: String) {
-        focusedEntryID = entryID
-    }
-
     func selectEntry(_ entryID: String) {
-        focusedEntryID = entryID
         selectedEntryID = entryID
+        focus = .items
     }
 
     func selectAdjacentEntry(delta: Int) {
         let candidates = filteredEntries
         guard !candidates.isEmpty else { return }
-        let currentID = focusedEntryID ?? selectedEntryID
+        let currentID = selectedEntryID
         let currentIndex = currentID.flatMap { id in candidates.firstIndex { $0.id == id } }
         let nextIndex: Int
         if let currentIndex {
@@ -974,18 +963,32 @@ final class AppModel: ObservableObject {
         } else {
             nextIndex = delta < 0 ? candidates.count - 1 : 0
         }
-        let nextEntryID = candidates[nextIndex].id
-        focusedEntryID = nextEntryID
-        selectedEntryID = nextEntryID
+        selectedEntryID = candidates[nextIndex].id
     }
 
     func openSelectedEntryDetail() {
-        guard let entryID = focusedEntryID ?? selectedEntryID else { return }
-        let previousEntryID = selectedEntryID
-        selectedEntryID = entryID
-        if previousEntryID == entryID {
-            loadSelectedDetail(revealPassword: false)
+        guard selectedEntryID != nil else { return }
+        detailWindowRequest += 1
+    }
+
+    func setKeymap(_ keymap: Keymap) {
+        self.keymap = keymap
+        KeymapPreferences.save(keymap)
+    }
+
+    /// Puts the cursor back where it was when this vault was last locked; otherwise the first item.
+    func restoreCursor(for path: String) {
+        let saved = savedCursors[path]
+        var group = saved?.group ?? .allEntries
+        if case let .group(groupPath) = group, !groups.contains(where: { normalizeGroupPath($0.path) == groupPath }) {
+            group = .allEntries
         }
+        selectedGroupSelection = group
+        let candidates = filteredEntries
+        let entryID = saved?.entryID.flatMap { id in candidates.contains { $0.id == id } ? id : nil }
+        selectedEntryID = entryID ?? candidates.first?.id
+        focus = saved?.focus ?? .items
+        showCachedDetail()
     }
 
     func copyValue(_ value: String, label: String) {
@@ -1011,6 +1014,13 @@ final class AppModel: ObservableObject {
             )
         }
         stopPasskeyIpcServer(allowPendingResponses: true)
+        if unlocked {
+            savedCursors[vaultPath] = SavedCursor(
+                focus: focus == .items ? .items : .groups,
+                group: selectedGroupSelection,
+                entryID: selectedEntryID
+            )
+        }
         sessionGeneration += 1
         unlocked = false
         masterPassword = ""
@@ -1024,10 +1034,10 @@ final class AppModel: ObservableObject {
         passkeys = []
         searchQuery = ""
         selectedGroup = nil
-        focusedEntryID = nil
         selectedEntryID = nil
         selectedDetail = nil
         detailRevealed = false
+        focus = .items
         selectedPasskeyForSign = nil
         showPasskeyApprovalSheet = false
         passkeyChallenge = ""
@@ -1060,14 +1070,13 @@ final class AppModel: ObservableObject {
                 let loaded = try await loadSnapshot(request)
                 guard generation == sessionGeneration else { return }
                 applySnapshot(loaded)
-                if afterConflict, let selectedEntryID, entryDetails[selectedEntryID] != nil {
+                if let selectedEntryID, entryDetails[selectedEntryID] != nil {
                     showCachedDetail()
-                    return
+                } else {
+                    selectedEntryID = nil
+                    selectedDetail = nil
+                    detailRevealed = false
                 }
-                focusedEntryID = nil
-                selectedEntryID = nil
-                selectedDetail = nil
-                detailRevealed = false
                 if !afterConflict {
                     statusMessage = L10n.format("status.refreshed", entries.count)
                 }
@@ -1165,4 +1174,10 @@ final class AppModel: ObservableObject {
         }
         return panel.runModal() == .OK ? panel.url : nil
     }
+}
+
+struct SavedCursor {
+    let focus: KeyContext
+    let group: GroupSelection
+    let entryID: String?
 }

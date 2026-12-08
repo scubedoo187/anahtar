@@ -515,11 +515,8 @@ struct EntryListView: View {
     }
 
     private func entryBackground(_ entry: EntrySummary) -> Color {
-        if model.focusedEntryID == entry.id {
-            return Color.accentColor.opacity(0.22)
-        }
         if model.selectedEntryID == entry.id {
-            return Color.accentColor.opacity(0.12)
+            return Color.accentColor.opacity(model.focus == .items ? 0.22 : 0.12)
         }
         return Color.clear
     }
