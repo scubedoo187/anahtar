@@ -83,6 +83,9 @@ extension AppModel {
         if selectFirst {
             guard let first = filteredEntries.first else { return }
             selectedEntryID = first.id
+        } else if selectedEntryID == nil {
+            // Typing cleared the cursor; land on the first result so item keys work right away.
+            selectedEntryID = filteredEntries.first?.id
         }
         focus = .items
         window.makeFirstResponder(nil)

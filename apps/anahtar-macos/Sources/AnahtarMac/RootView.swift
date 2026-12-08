@@ -101,7 +101,7 @@ private struct KeyEventMonitorView: NSViewRepresentable {
             if active, monitor == nil {
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     let consumed = MainActor.assumeIsolated { () -> Bool in
-                        guard let self, let window = self.view?.window, event.window === window else { return false }
+                        guard let self, let window = self.view?.window, (event.window ?? NSApp.keyWindow) === window else { return false }
                         return self.handler?(event, window) == true
                     }
                     return consumed ? nil : event
