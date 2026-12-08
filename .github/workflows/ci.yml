@@ -74,6 +74,8 @@ jobs:
             swift run --package-path apps/anahtar-macos AnahtarPasswordGeneratorHarness
           ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
             swift run --package-path apps/anahtar-macos AnahtarAutoFillContractHarness
+          ANAHTAR_RUST_TARGET="${{ steps.rust-target.outputs.target }}" \
+            swift run --package-path apps/anahtar-macos AnahtarKeymapHarness
       - name: Check localized copy
         run: python3 scripts/check-localizations.py
       - name: Test native host

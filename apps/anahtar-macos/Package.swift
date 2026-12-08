@@ -61,9 +61,13 @@ let package = Package(
             name: "AnahtarPasswordGenerator",
             path: "Sources/AnahtarPasswordGenerator"
         ),
+        .target(
+            name: "AnahtarKeymap",
+            path: "Sources/AnahtarKeymap"
+        ),
         .executableTarget(
             name: "AnahtarMac",
-            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator"],
+            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator", "AnahtarKeymap"],
             path: "Sources/AnahtarMac",
             resources: [.process("Resources")],
             swiftSettings: browserPreviewSwiftSettings,
@@ -115,6 +119,11 @@ let package = Package(
             name: "AnahtarPasswordGeneratorHarness",
             dependencies: ["AnahtarPasswordGenerator"],
             path: "Tests/AnahtarPasswordGeneratorHarness"
+        ),
+        .executableTarget(
+            name: "AnahtarKeymapHarness",
+            dependencies: ["AnahtarKeymap"],
+            path: "Tests/AnahtarKeymapHarness"
         )
     ]
 )

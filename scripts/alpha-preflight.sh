@@ -44,7 +44,8 @@ for harness in \
   AnahtarIdleLockHarness \
   AnahtarDiagnosticsHarness \
   AnahtarEntryDestinationHarness \
-  AnahtarPasswordGeneratorHarness; do
+  AnahtarPasswordGeneratorHarness \
+  AnahtarKeymapHarness; do
   ANAHTAR_RUST_TARGET="$RUST_TARGET" swift run --package-path apps/anahtar-macos "$harness"
 done
 
