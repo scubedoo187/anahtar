@@ -176,6 +176,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 url,
                 notes,
                 password_generator_options: None,
+                group_path: None,
             };
             let report = if let Some(output) = output {
                 edit_entry_save_as_with_credentials(

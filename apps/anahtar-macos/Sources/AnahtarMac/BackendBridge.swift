@@ -58,6 +58,9 @@ private func anahtar_rename_group_json(_ request: UnsafePointer<CChar>) -> Unsaf
 @_silgen_name("anahtar_delete_group_json")
 private func anahtar_delete_group_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("anahtar_trash_entry_json")
+private func anahtar_trash_entry_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("anahtar_move_entry_json")
 private func anahtar_move_entry_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
@@ -102,8 +105,11 @@ struct PasswordGeneratorFfiOptions: Codable {
 
 struct VaultSnapshot: Decodable {
     let entries: [EntrySummary]
+    /// Non-secret details (no password, protected fields masked) for instant selection.
+    let details: [EntryDetail]
     let groups: [GroupSummary]
     let passkeys: [PasskeyMetadata]
+    let recycle_bin_group_id: String?
 }
 
 struct SearchRequest: Codable {
@@ -148,6 +154,8 @@ struct EditEntryInput: Codable {
     let url: String?
     let notes: String?
     let password_generator_options: PasswordGeneratorFfiOptions?
+    /// Set to move the entry in the same save as the field edits.
+    let group_path: String?
 }
 
 struct AddEntryFfiRequest: Codable {
@@ -341,6 +349,11 @@ private struct FfiResponse<T: Decodable>: Decodable {
     let error: BackendError?
 }
 
+/// The vault file changed on disk (sync client, another app) since Anahtar last loaded it.
+struct VaultChangedError: LocalizedError {
+    var errorDescription: String? { L10n.text("error.vault_changed") }
+}
+
 enum BackendBridgeError: LocalizedError {
     case nullResponse
     case backend(BackendError)
@@ -369,7 +382,8 @@ enum BackendBridgeError: LocalizedError {
     }
 }
 
-final class BackendBridge {
+/// Holds no mutable state beyond the coders; AppModel only calls it from one serial queue.
+final class BackendBridge: @unchecked Sendable {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -432,6 +446,10 @@ final class BackendBridge {
 
     func deleteGroup(_ request: GroupFfiRequest) throws -> WriteReport {
         try call(request, anahtar_delete_group_json)
+    }
+
+    func trashEntry(_ request: EntryIdFfiRequest) throws -> WriteReport {
+        try call(request, anahtar_trash_entry_json)
     }
 
     func moveEntry(_ request: MoveEntryFfiRequest) throws -> WriteReport {

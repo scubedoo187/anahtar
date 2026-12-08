@@ -103,6 +103,8 @@ struct EditEntryInput {
     url: Option<String>,
     notes: Option<String>,
     password_generator_options: Option<PasswordGeneratorOptions>,
+    #[serde(default)]
+    group_path: Option<String>,
 }
 
 impl From<EditEntryInput> for EditEntryRequest {
@@ -114,6 +116,7 @@ impl From<EditEntryInput> for EditEntryRequest {
             url: value.url,
             notes: value.notes,
             password_generator_options: value.password_generator_options,
+            group_path: value.group_path,
         }
     }
 }
@@ -405,6 +408,21 @@ pub extern "C" fn anahtar_delete_entry_json(request_json: *const c_char) -> *mut
     request_response(request_json, |request: EntryIdFfiRequest| {
         let credentials = credentials(&request.password, request.key_file.as_deref());
         AnahtarService::delete_entry(
+            &request.path,
+            &credentials,
+            &request.entry_id,
+            write_mode(request.backup_dir, request.no_backup),
+        )
+        .and_then(required_report)
+        .map_err(|error| ffi_error("write_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_trash_entry_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: EntryIdFfiRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::trash_entry(
             &request.path,
             &credentials,
             &request.entry_id,
@@ -810,7 +828,105 @@ mod tests {
         assert!(value["data"]["entries"].as_array().unwrap().len() >= 4);
         assert!(!value["data"]["groups"].as_array().unwrap().is_empty());
         assert!(value["data"]["passkeys"].as_array().unwrap().is_empty());
+        let details = value["data"]["details"].as_array().unwrap();
+        assert_eq!(
+            details.len(),
+            value["data"]["entries"].as_array().unwrap().len()
+        );
+        assert!(details
+            .iter()
+            .all(|detail| detail.get("password").is_none()));
         assert!(!json.contains("testpass"));
+    }
+
+    #[test]
+    fn edit_with_group_path_moves_entry_in_one_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("edit-move.kdbx");
+        std::fs::copy(test_vault_path(), &source).unwrap();
+        let path = source.display();
+        let snapshot = call(
+            anahtar_unlock_snapshot_json,
+            format!(r#"{{"path":"{path}","password":"testpass","key_file":null}}"#),
+        );
+        let entry = &snapshot["data"]["entries"][0];
+        let id = entry["id"].as_str().unwrap();
+        let target = snapshot["data"]["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["path"].as_str().unwrap())
+            // Root has no parent separator and is not a valid move target.
+            .filter(|group| group.contains('/'))
+            .map(normalize_group_path)
+            .find(|group| *group != normalize_group_path(entry["group_path"].as_str().unwrap()))
+            .unwrap();
+
+        let edited = call(
+            anahtar_edit_entry_json,
+            format!(
+                r#"{{"path":"{path}","password":"testpass","key_file":null,"entry_id":"{id}","entry":{{"title":"Moved Title","username":null,"password":null,"url":null,"notes":null,"password_generator_options":null,"group_path":"{target}"}},"backup_dir":null,"no_backup":true}}"#
+            ),
+        );
+        assert_eq!(edited["ok"], true, "{edited}");
+
+        let after = call(
+            anahtar_unlock_snapshot_json,
+            format!(r#"{{"path":"{path}","password":"testpass","key_file":null}}"#),
+        );
+        let moved = after["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["id"] == id)
+            .unwrap();
+        assert_eq!(moved["title"], "Moved Title");
+        assert_eq!(
+            normalize_group_path(moved["group_path"].as_str().unwrap()),
+            target
+        );
+    }
+
+    #[test]
+    fn trash_uses_kdbx_recycle_bin_and_reuses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("trash.kdbx");
+        std::fs::copy(test_vault_path(), &source).unwrap();
+        let path = source.display();
+        let unlock = format!(r#"{{"path":"{path}","password":"testpass","key_file":null}}"#);
+        let before = call(anahtar_unlock_snapshot_json, unlock.clone());
+        assert!(before["data"]["recycle_bin_group_id"].is_null());
+        let group_count = before["data"]["groups"].as_array().unwrap().len();
+
+        for index in 0..2 {
+            let id = before["data"]["entries"][index]["id"].as_str().unwrap();
+            let trashed = call(
+                anahtar_trash_entry_json,
+                format!(
+                    r#"{{"path":"{path}","password":"testpass","key_file":null,"entry_id":"{id}","backup_dir":null,"no_backup":true}}"#
+                ),
+            );
+            assert_eq!(trashed["ok"], true, "{trashed}");
+        }
+
+        let after = call(anahtar_unlock_snapshot_json, unlock);
+        let bin_id = after["data"]["recycle_bin_group_id"].as_str().unwrap();
+        let groups = after["data"]["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), group_count + 1, "second trash reuses the bin");
+        let bin = groups.iter().find(|group| group["id"] == bin_id).unwrap();
+        assert_eq!(bin["name"], "Recycle Bin");
+        assert_eq!(bin["entry_count"], 2);
+    }
+
+    fn call(
+        function: extern "C" fn(*const c_char) -> *mut c_char,
+        request: String,
+    ) -> serde_json::Value {
+        let request = CString::new(request).unwrap();
+        let ptr = function(request.as_ptr());
+        let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().to_string();
+        unsafe { anahtar_string_free(ptr) };
+        serde_json::from_str(&json).unwrap()
     }
 
     #[test]

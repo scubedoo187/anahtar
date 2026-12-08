@@ -205,6 +205,7 @@
 "status.key_selected" = "Key file selected: %@";
 "status.choose_vault" = "Choose a vault file first.";
 "status.enter_password" = "Enter your vault password.";
+"status.unlocking" = "Opening vault…";
 "status.unlocked" = "Vault opened with %d items.";
 "status.search_count" = "%d items shown.";
 "status.search_results" = "%d matching items found.";
@@ -230,6 +231,7 @@
 "error.password_generation" = "Couldn't generate a password. Try again.";
 "error.create" = "Anahtar couldn't create the vault. Try another location or file name.";
 "error.read" = "Anahtar couldn't read that item. Lock and reopen the vault, then try again.";
+"error.vault_changed" = "The vault changed outside Anahtar. Reloaded the latest version — check it and try again.";
 "error.write" = "Anahtar couldn't save your changes. Reopen the vault and try again.";
 "error.group" = "Anahtar couldn't update that folder.";
 "error.code" = "A verification code isn't available for this item.";

@@ -88,9 +88,11 @@ From the locked screen or `File > New Vault…` (`⌘N`), Anahtar can create a p
 - Rust FFI bridge for unlock, item/folder management, verification codes, security checks, and writes.
 - Clipboard copy uses `NSPasteboard` and clears only if Anahtar still owns the clipboard value.
 - Writes go through Rust `AnahtarService`.
-- Entry add/edit use verified in-place writes without full-file backups.
-- Entry delete is a soft delete: the entry is moved to the default `Trash` group, creating that group on first use.
-- Group-level operations still use safe in-place backup behavior.
+- Every write is a verified in-place write with a full-file backup in `anahtar-backups/`; only the newest 10 backups per vault are kept.
+- Writes refuse to run if the vault file changed on disk since Anahtar last loaded it (sync clients, KeePassXC); the app reloads instead.
+- Editing an item and changing its folder is saved in one write.
+- Entry delete is a soft delete into the KDBX recycle bin, so KeePassXC/Strongbox see the same bin. A vault without one gets a `Recycle Bin` folder on first delete (an existing top-level `Trash` folder from earlier alpha builds is adopted instead). Recycle-bin items are hidden from All Items and from AutoFill.
+- Vault access runs on one serial background queue; selecting an item uses details already loaded at unlock, and only revealing/copying a password or code reopens the vault.
 
 ## Safety reminders
 

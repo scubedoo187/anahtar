@@ -8,7 +8,7 @@ use serde::Serialize;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{AnahtarError, Result};
+use crate::{is_in_recycle_bin, AnahtarError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoFillServiceKind {
@@ -94,6 +94,7 @@ pub fn list_autofill_candidates(
 
     let mut candidates = db
         .iter_all_entries()
+        .filter(|entry| !is_in_recycle_bin(db, entry))
         .filter_map(|entry| {
             let host = entry_url_host(Some(entry.get_url()?))?;
             if !hosts.iter().any(|requested| requested == &host) {
@@ -135,7 +136,7 @@ pub fn provide_autofill_credential(
         .map_err(|_| AnahtarError::EntryNotFound("autofill identity".to_string()))?;
     let entry = db
         .iter_all_entries()
-        .find(|entry| entry.id().uuid() == entry_id)
+        .find(|entry| entry.id().uuid() == entry_id && !is_in_recycle_bin(db, entry))
         .ok_or_else(|| AnahtarError::EntryNotFound("autofill identity".to_string()))?;
 
     let actual_host = entry_url_host(entry.get_url())
@@ -262,5 +263,31 @@ mod tests {
             &id,
         )
         .is_err());
+    }
+
+    #[test]
+    fn recycle_bin_entries_are_not_autofill_candidates() {
+        let (mut db, id) = database_with_entries();
+        let bin = {
+            let mut root = db.root_mut();
+            let mut bin = root.add_group();
+            bin.edit(|group| group.name = "Recycle Bin".to_string());
+            bin.id()
+        };
+        db.meta.recyclebin_uuid = Some(bin.uuid());
+        let entry = keepass::db::EntryId::from_uuid(uuid::Uuid::parse_str(&id).unwrap());
+        db.entry_mut(entry).unwrap().move_to(bin).unwrap();
+
+        let candidates = list_autofill_candidates(
+            &db,
+            AutoFillServiceKind::Domain,
+            &["example.com".to_string()],
+        )
+        .unwrap();
+        assert!(candidates.is_empty());
+        assert!(
+            provide_autofill_credential(&db, AutoFillServiceKind::Domain, "example.com", &id)
+                .is_err()
+        );
     }
 }

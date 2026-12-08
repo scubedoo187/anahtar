@@ -174,7 +174,11 @@ struct UnlockView: View {
             HStack {
                 Button(L10n.text("unlock.open")) { model.unlockVault() }
                     .keyboardShortcut(.return, modifiers: [])
+                    .disabled(model.backendBusy)
                 Button(L10n.text("unlock.new")) { model.prepareCreateVault() }
+                if model.backendBusy {
+                    ProgressView().controlSize(.small)
+                }
             }
 
             if !model.recentVaults.isEmpty {
@@ -300,7 +304,8 @@ struct CreateVaultSheet: View {
                 Button(L10n.text("create.action")) { model.createVault() }
                     .keyboardShortcut(.return, modifiers: [])
                     .disabled(
-                        model.newVaultPassword.isEmpty
+                        model.backendBusy
+                            || model.newVaultPassword.isEmpty
                             || model.newVaultPasswordConfirmation.isEmpty
                             || (model.newVaultUsedGenerator && !model.newVaultRecoveryAcknowledged)
                     )
@@ -334,7 +339,7 @@ struct GroupListView: View {
             .padding(8)
             Divider()
             List(selection: $model.selectedGroupSelection) {
-                Text(L10n.format("folders.all_items", model.entries.count))
+                Text(L10n.format("folders.all_items", model.allItemsCount))
                     .tag(GroupSelection.allEntries)
                 ForEach(model.groups.compactMap { groupView($0) }, id: \.path) { group in
                     Text("\(group.name) (\(group.count))")

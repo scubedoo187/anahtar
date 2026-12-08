@@ -188,6 +188,7 @@ pub struct GroupSummary {
 #[derive(Debug, Clone, Serialize)]
 pub struct CreatedVaultSummary {
     pub entries: Vec<EntrySummary>,
+    pub details: Vec<EntryDetail>,
     pub groups: Vec<GroupSummary>,
     pub passkeys: Vec<PasskeyMetadata>,
 }
@@ -329,6 +330,8 @@ pub struct EditEntryRequest {
     pub url: Option<String>,
     pub notes: Option<String>,
     pub password_generator_options: Option<PasswordGeneratorOptions>,
+    /// Moves the entry in the same save, so edit + move is one atomic write.
+    pub group_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -520,6 +523,7 @@ pub fn create_password_vault(
         }
         Ok(CreatedVaultSummary {
             entries: list_entries(&verified),
+            details: list_entry_details(&verified),
             groups: list_groups(&verified),
             passkeys: list_passkeys(&verified),
         })
@@ -557,6 +561,18 @@ pub fn list_entries(db: &Database) -> Vec<EntrySummary> {
     collect_summaries(db.root(), db.root().name.clone(), &mut out);
     out.sort_by(|a, b| a.group_path.cmp(&b.group_path).then(a.title.cmp(&b.title)));
     out
+}
+
+/// Non-secret details for every entry: passwords omitted, protected custom fields masked.
+// shortcut: find_entry is a linear scan, so this is O(n^2); fine below ~10k entries, index by id if vaults grow.
+pub fn list_entry_details(db: &Database) -> Vec<EntryDetail> {
+    list_entries(db)
+        .into_iter()
+        .filter_map(|summary| {
+            find_entry(db, &summary.id)
+                .map(|entry| detail_from_entry(entry, summary.group_path, false))
+        })
+        .collect()
 }
 
 pub fn list_passkeys(db: &Database) -> Vec<PasskeyMetadata> {
@@ -1094,6 +1110,13 @@ pub fn edit_entry_save_as_with_credentials(
             );
         }
     }
+    if let Some(group_path) = request.group_path.as_deref() {
+        let group_id = group_id_by_path(&db, group_path)?;
+        db.entry_mut(entry_id)
+            .ok_or_else(|| AnahtarError::EntryNotFound(selector.to_string()))?
+            .move_to(group_id)
+            .map_err(|_| AnahtarError::GroupNotFound(group_path.to_string()))?;
+    }
 
     let output_path = options.output_path;
     let changed_entry_id_for_verify = changed_entry_id.clone();
@@ -1355,6 +1378,107 @@ pub fn delete_group_save_as_with_credentials(
     )?;
     Ok(write_report(
         WriteOperation::GroupDelete,
+        input,
+        output_path,
+        input_version,
+        input_group_count,
+        input_entry_count,
+        output_group_count,
+        output_entry_count,
+        Some(changed_entry_id),
+    ))
+}
+
+const RECYCLE_BIN_NAME: &str = "Recycle Bin";
+/// Folder that Anahtar alpha builds used as a trash before adopting the KDBX recycle bin.
+const LEGACY_TRASH_NAME: &str = "Trash";
+/// KeePass built-in "trash can" icon.
+const RECYCLE_BIN_ICON: usize = 43;
+
+/// The KDBX recycle bin group id (`Meta/RecycleBinUUID`), if the vault has one.
+pub fn recycle_bin_group_id(db: &Database) -> Option<String> {
+    db.recycle_bin().map(|group| group.id().uuid().to_string())
+}
+
+/// True when the entry sits in the recycle bin or one of its subfolders.
+pub fn is_in_recycle_bin(db: &Database, entry: &EntryRef<'_>) -> bool {
+    let Some(bin) = db.meta.recyclebin_uuid else {
+        return false;
+    };
+    let mut group = Some(entry.parent().id());
+    while let Some(id) = group {
+        if id.uuid() == bin {
+            return true;
+        }
+        group = db
+            .group(id)
+            .and_then(|current| current.parent().map(|parent| parent.id()));
+    }
+    false
+}
+
+/// Moves an entry into the KDBX recycle bin, creating it (or adopting Anahtar's legacy
+/// top-level "Trash" folder) when the vault has none, so KeePassXC/Strongbox see the same bin.
+pub fn trash_entry_save_as_with_credentials(
+    input: impl AsRef<Path>,
+    credentials: &VaultCredentials,
+    options: SaveAsOptions,
+    entry_id: &str,
+) -> Result<WriteReport> {
+    let input = input.as_ref();
+    ensure_input_output_distinct(input, &options.output_path)?;
+    let mut db = open_database_with_credentials(input, credentials)?;
+    let input_version = database_version(&db);
+    let input_group_count = count_groups(&db);
+    let input_entry_count = db.iter_all_entries().count();
+    let entry = resolve_unique_entry_id(&db, entry_id)?;
+
+    let mut created_group = false;
+    let bin_id = match db.recycle_bin().map(|group| group.id()) {
+        Some(id) => id,
+        None => {
+            let legacy = db
+                .root()
+                .group_by_name(LEGACY_TRASH_NAME)
+                .map(|group| group.id());
+            let id = match legacy {
+                Some(id) => id,
+                None => {
+                    created_group = true;
+                    let mut root = db.root_mut();
+                    let mut group = root.add_group();
+                    group.edit(|g| g.name = RECYCLE_BIN_NAME.to_string());
+                    group.set_icon_builtin(RECYCLE_BIN_ICON);
+                    group.id()
+                }
+            };
+            db.meta.recyclebin_uuid = Some(id.uuid());
+            db.meta.recyclebin_enabled = Some(true);
+            db.meta.recyclebin_changed = Some(keepass::db::Times::now());
+            id
+        }
+    };
+    db.entry_mut(entry)
+        .ok_or_else(|| AnahtarError::EntryNotFound(entry_id.to_string()))?
+        .move_to(bin_id)
+        .map_err(|_| AnahtarError::GroupNotFound(RECYCLE_BIN_NAME.to_string()))?;
+
+    let output_path = options.output_path;
+    let changed_entry_id = entry.uuid().to_string();
+    let (output_group_count, output_entry_count) = save_as_kdbx41_verified(
+        &mut db,
+        input,
+        &output_path,
+        credentials,
+        options.force,
+        SaveAsVerification {
+            expected_group_count: input_group_count + usize::from(created_group),
+            expected_entry_count: input_entry_count,
+        },
+        |_| Ok(()),
+    )?;
+    Ok(write_report(
+        WriteOperation::MoveEntry,
         input,
         output_path,
         input_version,
