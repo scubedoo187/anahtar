@@ -124,6 +124,9 @@ func testGrantsAndProgram() throws {
     try expect(AgentPeer.requestingProgram(chain)?.name == "claude", "skips CLI and shell")
     try expect(AgentPeer.displayChain(chain) == "anahtar ← zsh ← claude ← Terminal", "display chain")
     try expect(AgentPeer.requestingProgram(Array(chain.prefix(2)))?.name == "anahtar", "falls back to the peer")
+    let versioned = AgentProcess(pid: 6, path: "/Users/u/.local/share/claude/versions/2.1.345")
+    try expect(versioned.displayName == "claude", "version-named binary shows its tool name: \(versioned.displayName)")
+    try expect(AgentProcess(pid: 5, path: "/bin/zsh").displayName == "zsh", "plain names unchanged")
     let own = AgentPeer.processChain(pid: getpid())
     try expect(own.first?.name == "AnahtarAgentIpcHarness" && own.count <= 5, "own process chain: \(own.map(\.name))")
 }

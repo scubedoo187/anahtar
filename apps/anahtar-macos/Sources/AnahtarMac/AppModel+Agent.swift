@@ -178,7 +178,7 @@ extension AppModel {
         let title = entry?.title ?? ""
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L10n.format("agent.approval_title", program?.name ?? L10n.text("agent.unknown_program"))
+        alert.messageText = L10n.format("agent.approval_title", program?.displayName ?? L10n.text("agent.unknown_program"))
         alert.informativeText = L10n.format(
             "agent.approval_message",
             folder.isEmpty ? title : "\(title) (\(folder))",

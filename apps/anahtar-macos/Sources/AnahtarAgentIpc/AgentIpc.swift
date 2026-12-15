@@ -185,6 +185,18 @@ public struct AgentProcess: Equatable, Sendable {
     public let path: String
     public var name: String { (path as NSString).lastPathComponent }
 
+    /// Name to show people. Some tools install as a bare version
+    /// (`~/.local/share/claude/versions/2.1.345`), so climb to the first folder that reads as a name.
+    public var displayName: String {
+        var components = (path as NSString).pathComponents
+        while let last = components.popLast() {
+            if last.contains(where: \.isLetter), !["versions", "bin", "libexec"].contains(last.lowercased()) {
+                return last
+            }
+        }
+        return name
+    }
+
     public init(pid: Int32, path: String) {
         self.pid = pid
         self.path = path
@@ -221,7 +233,7 @@ public enum AgentPeer {
     }
 
     public static func displayChain(_ chain: [AgentProcess]) -> String {
-        chain.map(\.name).joined(separator: " ← ")
+        chain.map(\.displayName).joined(separator: " ← ")
     }
 
     private static func parentPID(of pid: Int32) -> Int32? {
