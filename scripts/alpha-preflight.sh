@@ -45,7 +45,8 @@ for harness in \
   AnahtarDiagnosticsHarness \
   AnahtarEntryDestinationHarness \
   AnahtarPasswordGeneratorHarness \
-  AnahtarKeymapHarness; do
+  AnahtarKeymapHarness \
+  AnahtarCliInstallerHarness; do
   ANAHTAR_RUST_TARGET="$RUST_TARGET" swift run --package-path apps/anahtar-macos "$harness"
 done
 
@@ -82,6 +83,7 @@ step "Unsigned release app"
 apps/anahtar-macos/scripts/build-app.sh
 APP="apps/anahtar-macos/build/Anahtar.app"
 [[ -x "$APP/Contents/MacOS/Anahtar" ]]
+"$APP/Contents/Helpers/anahtar" --version
 if strings "$APP/Contents/MacOS/Anahtar" | grep 'ANAHTAR_.*_TIMEOUT_SECONDS' >/dev/null; then
   echo "Release app contains a debug timeout override hook." >&2
   exit 1
