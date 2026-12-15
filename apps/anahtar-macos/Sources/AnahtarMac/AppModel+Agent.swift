@@ -8,9 +8,11 @@ extension AppModel {
     struct PendingAgentApproval {
         let id: UUID
         let connection: AgentConnection
-        let entryID: String
+        /// nil when the reference matched no single item; `unresolvedReply` then answers after approval.
+        let entryID: String?
+        let unresolvedReply: AgentResponse?
         let field: AgentField
-        let grantKey: String
+        let grantKey: String?
         let alert: NSAlert
         let deadlineWorkItem: DispatchWorkItem
     }
@@ -113,23 +115,22 @@ extension AppModel {
             return connection.reply(.failure(.bad_request, "Invalid reference. Use anahtar://<folder>/<title>/<field> or anahtar://<id>/<field>."))
         }
         let byID = if case .id = ref.target { true } else { false }
-        let entryID: String
+        // Whether an item or field exists is vault content too: say so only after approval.
+        var entryID: String?
+        var unresolvedReply: AgentResponse?
         switch AgentEntryResolver.resolve(ref.target, in: agentEntryRecords(includeRecycleBin: byID)) {
         case let .found(id):
             entryID = id
         case .notFound:
-            return connection.reply(.failure(.not_found, "No item matches \(rawRef)."))
+            unresolvedReply = .failure(.not_found, "No item matches \(rawRef).")
         case let .ambiguous(candidates):
-            return connection.reply(.failure(.ambiguous, "More than one item matches; use an id.", candidates: candidates))
-        }
-        if let detail = entryDetails[entryID], !agentFieldMayHaveValue(detail, ref.field) {
-            return connection.reply(.failure(.not_found, "The item has no \(ref.field.rawValue)."))
+            unresolvedReply = .failure(.ambiguous, "More than one item matches; use an id.", candidates: candidates)
         }
 
         let chain = connection.peerPID.map { AgentPeer.processChain(pid: $0) } ?? []
         let program = AgentPeer.requestingProgram(chain)
-        let grantKey = AgentGrantStore.key(entryID: entryID, field: ref.field, program: program?.path ?? "unknown")
-        if agentGrants.isGranted(grantKey) {
+        let grantKey = entryID.map { AgentGrantStore.key(entryID: $0, field: ref.field, program: program?.path ?? "unknown") }
+        if let entryID, let grantKey, agentGrants.isGranted(grantKey) {
             return fetchAgentValue(entryID: entryID, field: ref.field, connection: connection)
         }
         guard pendingAgentApproval == nil else {
@@ -138,6 +139,8 @@ extension AppModel {
         presentAgentApproval(
             connection: connection,
             entryID: entryID,
+            unresolvedReply: unresolvedReply,
+            rawRef: rawRef,
             field: ref.field,
             grantKey: grantKey,
             chain: chain,
@@ -155,33 +158,28 @@ extension AppModel {
         }
     }
 
-    private func agentFieldMayHaveValue(_ detail: EntryDetail, _ field: AgentField) -> Bool {
-        switch field {
-        case .password: true // the snapshot does not carry passwords; checked after approval
-        case .username: !(detail.username ?? "").isEmpty
-        case .url: !(detail.url ?? "").isEmpty
-        case .notes: !(detail.notes ?? "").isEmpty
-        case .totp: detail.has_totp
-        }
-    }
-
     private func presentAgentApproval(
         connection: AgentConnection,
-        entryID: String,
+        entryID: String?,
+        unresolvedReply: AgentResponse?,
+        rawRef: String,
         field: AgentField,
-        grantKey: String,
+        grantKey: String?,
         chain: [AgentProcess],
         program: AgentProcess?
     ) {
-        let entry = entries.first { $0.id == entryID }
+        let entry = entryID.flatMap { id in entries.first { $0.id == id } }
         let folder = entry.map { normalizeGroupPath($0.group_path) } ?? ""
         let title = entry?.title ?? ""
+        let itemText = entry == nil
+            ? L10n.format("agent.unmatched_item", rawRef)
+            : (folder.isEmpty ? title : "\(title) (\(folder))")
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L10n.format("agent.approval_title", program?.displayName ?? L10n.text("agent.unknown_program"))
         alert.informativeText = L10n.format(
             "agent.approval_message",
-            folder.isEmpty ? title : "\(title) (\(folder))",
+            itemText,
             agentFieldLabel(field),
             chain.isEmpty ? L10n.text("agent.unknown_program") : AgentPeer.displayChain(chain),
             program?.path ?? L10n.text("agent.unknown_program")
@@ -199,6 +197,7 @@ extension AppModel {
             id: id,
             connection: connection,
             entryID: entryID,
+            unresolvedReply: unresolvedReply,
             field: field,
             grantKey: grantKey,
             alert: alert,
@@ -250,11 +249,14 @@ extension AppModel {
             break
         case .locked:
             connection.reply(.failure(.locked, "Anahtar was locked before approval."))
-        case .allowOnce:
-            fetchAgentValue(entryID: pending.entryID, field: pending.field, connection: connection)
-        case .allowTenMinutes:
-            agentGrants.grant(pending.grantKey, until: Date().addingTimeInterval(Self.agentGrantDuration))
-            fetchAgentValue(entryID: pending.entryID, field: pending.field, connection: connection)
+        case .allowOnce, .allowTenMinutes:
+            guard let entryID = pending.entryID else {
+                return connection.reply(pending.unresolvedReply ?? .failure(.not_found, "No item matches."))
+            }
+            if decision == .allowTenMinutes, let grantKey = pending.grantKey {
+                agentGrants.grant(grantKey, until: Date().addingTimeInterval(Self.agentGrantDuration))
+            }
+            fetchAgentValue(entryID: entryID, field: pending.field, connection: connection)
         }
     }
 

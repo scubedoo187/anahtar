@@ -60,6 +60,7 @@ When the socket is missing: CLI checks whether the app is running (`pgrep`-equiv
 - D8 "top requesting program": the grant is tied to the *nearest* non-shell ancestor of the CLI (`claude` in `anahtar ← zsh ← claude ← Terminal`), not the outermost one shown, so a grant never covers a whole terminal app.
 - D9 "disabled": while the setting is off the app keeps an empty marker `<socket path>.disabled` (removed when the setting is on and on quit). With no socket, the CLI answers 3 if no `Anahtar` process runs, else 9 if the marker exists, else 4.
 - `ANAHTAR_AGENT_SOCKET` overrides the socket path for both app and CLI (tests never touch the real path).
+- Approval comes before any lookup answer: `not_found`, `ambiguous` (with candidates), and empty-field replies are sent only after Allow, so a caller cannot enumerate items without the user (fixed 2026-12-15 after hands-on testing). An unmatched request cannot get a 10-minute grant.
 - App-side read failures after approval come back as `not_found` (exit 6). `bad_request` from the app exits 1; CLI-side syntax errors exit 2.
 - The approval alert has no Return default (Deny answers Escape) because the app comes forward while the user may be typing elsewhere.
 

@@ -305,6 +305,7 @@
 "agent.setting_note" = "보관함이 열려 있는 동안 스크립트나 AI 도구가 anahtar 명령으로 항목을 요청할 수 있습니다. 요청마다 여기에서 허용 여부를 정합니다.";
 "agent.unavailable" = "지금은 명령줄 요청을 받을 수 없습니다.";
 "agent.approval_title" = "“%@”에서 항목을 사용하도록 허용할까요?";
+"agent.unmatched_item" = "%@ (일치하는 항목이 하나가 아님)";
 "agent.approval_message" = "항목: %@\n필드: %@\n\n요청한 프로그램: %@\n프로그램 위치: %@\n\n직접 실행한 요청일 때만 허용하세요.";
 "agent.unknown_program" = "알 수 없는 프로그램";
 "agent.deny" = "거부";

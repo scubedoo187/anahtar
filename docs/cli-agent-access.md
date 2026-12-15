@@ -19,7 +19,7 @@ anahtar://<title>/<field>                 anahtar://GitHub/username   (any folde
 anahtar://<item id>/<field>               anahtar://78155276-…/password
 ```
 
-Fields: `password`, `username`, `url`, `notes`, `totp` (the current verification code). Folder paths leave out `Root/`. Items in the recycle bin are found only by id. Use `%2F` for a `/` inside a title. If a title matches more than one item, the command fails with exit code 7 and lists the ids.
+Fields: `password`, `username`, `url`, `notes`, `totp` (the current verification code). Folder paths leave out `Root/`. Items in the recycle bin are found only by id. Use `%2F` for a `/` inside a title. Every `read` and `run` asks for approval first, even when the reference matches no item, more than one item, or an empty field: whether something exists in your vault is revealed only after you allow the request. After approval, a title that matches more than one item fails with exit code 7 and lists the ids; no match or an empty field gives exit code 6.
 
 ## Commands
 
