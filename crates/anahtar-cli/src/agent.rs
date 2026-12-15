@@ -1,6 +1,7 @@
 //! `anahtar status|read|run`: ask the running, unlocked Anahtar app for a value over its
 //! Unix socket (plans/cli-install-and-agent-access.md, "Agent protocol (v1)"). The user
-//! approves each read in the app; this side never sees the master password.
+//! approves each read in the app; this side never sees the master password. When an
+//! `anahtar unlock` session runs, the same protocol goes to its socket without approval.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ pub const EXIT_CODES_HELP: &str = "Exit codes:
   1  error
   2  usage error (bad arguments or reference)
   3  Anahtar app is not running
-  4  vault is locked
+  4  vault is locked (with --via session: no session is running)
   5  request denied (or not answered within 2 minutes)
   6  item or field not found
   7  reference matches more than one item (use anahtar://<id>/<field>)
@@ -23,10 +24,13 @@ pub const EXIT_CODES_HELP: &str = "Exit codes:
   9  command-line requests are turned off in Anahtar settings
 
 References: anahtar://<folder path>/<title>/<field>, anahtar://<title>/<field>, or
-anahtar://<item id>/<field>. Fields: password, username, url, notes, totp.";
+anahtar://<item id>/<field>. Fields: password, username, url, notes, totp.
+
+While a session started by `anahtar unlock` runs, read and run use it without asking;
+otherwise they ask the Anahtar app for approval. --via app|session picks one.";
 
 const MASK: &[u8] = b"<concealed by anahtar>";
-const FIELDS: [&str; 5] = ["password", "username", "url", "notes", "totp"];
+pub(crate) const FIELDS: [&str; 5] = ["password", "username", "url", "notes", "totp"];
 /// Approval may take 120 s in the app; leave room for the vault read after it.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(150);
 
@@ -80,9 +84,22 @@ impl Failure {
     }
 }
 
+pub(crate) fn failure_json(kind: &str, message: &str) -> Value {
+    json!({"v": 1, "ok": false, "error": {"kind": kind, "message": message}})
+}
+
+/// Where `read` and `run` get values from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Via {
+    App,
+    Session,
+}
+
 pub struct Client {
     pub socket: PathBuf,
     pub app_running: fn() -> bool,
+    /// Talks to an `anahtar unlock` session instead of the app.
+    pub session: bool,
 }
 
 impl Client {
@@ -90,6 +107,26 @@ impl Client {
         Self {
             socket: socket_path(),
             app_running,
+            session: false,
+        }
+    }
+
+    pub fn session_from_env() -> Self {
+        Self {
+            socket: crate::session::socket_path(),
+            app_running,
+            session: true,
+        }
+    }
+
+    /// The session when one answers (or is forced), else the app.
+    pub fn choose(via: Option<Via>) -> Self {
+        let session = Self::session_from_env();
+        match via {
+            Some(Via::Session) => session,
+            Some(Via::App) => Self::from_env(),
+            None if UnixStream::connect(&session.socket).is_ok() => session,
+            None => Self::from_env(),
         }
     }
 
@@ -107,6 +144,12 @@ impl Client {
     }
 
     fn missing_socket(&self) -> Failure {
+        if self.session {
+            return Failure::new(
+                "locked",
+                "No Anahtar session is running. Start one with `anahtar unlock`.",
+            );
+        }
         if !(self.app_running)() {
             return Failure::new(
                 "app_not_running",
@@ -223,18 +266,57 @@ pub fn validate_ref(reference: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-pub fn status(client: &Client, json_output: bool, wait: Option<f64>) -> i32 {
-    match client.request(&json!({"v": 1, "op": "status"}), wait) {
-        Ok(response) => {
-            if json_output {
-                println!("{}", json!({"ok": true, "status": response["status"]}));
-            } else {
+/// Shows the session and the app; 0 when either can serve, else the app's exit code.
+pub fn status(app: &Client, session: &Client, json_output: bool, wait: Option<f64>) -> i32 {
+    let request = json!({"v": 1, "op": "status"});
+    let session_status = session
+        .request(&request, None)
+        .ok()
+        .map(|response| response["session"].clone());
+    let app_result = app.request(&request, if session_status.is_some() { None } else { wait });
+    if json_output {
+        let (app_status, error) = match &app_result {
+            Ok(response) => (response["status"].clone(), Value::Null),
+            Err(failure) => (
+                Value::Null,
+                json!({"kind": failure.kind, "message": failure.message}),
+            ),
+        };
+        let mut out = json!({
+            "ok": session_status.is_some() || app_result.is_ok(),
+            "status": app_status,
+            "session": session_status.clone().unwrap_or(Value::Null),
+        });
+        if !error.is_null() {
+            out["error"] = error;
+        }
+        println!("{out}");
+    } else {
+        if let Some(session) = &session_status {
+            let left = session["expires_at"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(crate::session::now_secs());
+            println!(
+                "Session: {} unlocked, {} left (no approval needed; `anahtar lock` ends it)",
+                session["vault"].as_str().unwrap_or("vault"),
+                crate::session::format_duration(left)
+            );
+        }
+        match &app_result {
+            Ok(response) => {
                 let vault = response["status"]["vault"].as_str().unwrap_or("vault");
                 println!("Anahtar is unlocked: {vault}");
             }
-            0
+            Err(failure) if session_status.is_some() => println!("App: {}", failure.message),
+            Err(_) => {}
         }
-        Err(failure) => failure.report(json_output),
+    }
+    match app_result {
+        _ if session_status.is_some() => 0,
+        Ok(_) => 0,
+        Err(failure) if json_output => failure.exit_code(),
+        Err(failure) => failure.report(false),
     }
 }
 
@@ -496,6 +578,7 @@ mod tests {
         Client {
             socket,
             app_running,
+            session: false,
         }
     }
 
@@ -517,7 +600,11 @@ mod tests {
                 value("github-pass"),
             ],
         );
-        assert_eq!(status(&client, true, None), 0);
+        let no_session = Client {
+            session: true,
+            ..client_at(dir.path().join("none.sock"))
+        };
+        assert_eq!(status(&client, &no_session, true, None), 0);
         let response = client
             .read("anahtar://General/Web/Github Test/password", "read", None)
             .unwrap();
@@ -563,6 +650,37 @@ mod tests {
             .unwrap_err();
         assert_eq!(failure.exit_code(), 7);
         assert_eq!(failure.candidates.len(), 2);
+    }
+
+    fn client_at(socket: PathBuf) -> Client {
+        client(socket, || false)
+    }
+
+    #[test]
+    fn status_is_ok_when_only_the_session_serves() {
+        let dir = tempfile::tempdir().unwrap();
+        let (session, _) = fake_app(
+            dir.path(),
+            vec![
+                json!({"v": 1, "ok": true, "status": {"unlocked": true, "vault": "v.kdbx"},
+                "session": {"vault": "v.kdbx", "expires_at": 4_000_000_000u64}}),
+            ],
+        );
+        let session = Client {
+            session: true,
+            ..session
+        };
+        let app = client_at(dir.path().join("app.sock"));
+        assert_eq!(status(&app, &session, true, None), 0);
+        let none = Client {
+            session: true,
+            ..client_at(dir.path().join("none.sock"))
+        };
+        assert_eq!(status(&app, &none, true, None), 3);
+        // A forced but missing session is "locked" with a hint to unlock.
+        let failure = none.request(&json!({}), None).unwrap_err();
+        assert_eq!(failure.exit_code(), 4);
+        assert!(failure.message.contains("anahtar unlock"));
     }
 
     #[test]

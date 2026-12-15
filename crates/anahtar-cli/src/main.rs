@@ -7,6 +7,7 @@ mod generator;
 mod printing;
 mod prompts;
 mod selectors;
+mod session;
 mod vault;
 mod write_flow;
 

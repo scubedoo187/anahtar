@@ -39,6 +39,8 @@ dependencies = [
  "clap",
  "clap_complete",
  "directories",
+ "keepass",
+ "libc",
  "rand",
  "rpassword",
  "serde",
@@ -46,6 +48,7 @@ dependencies = [
  "tempfile",
  "toml",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

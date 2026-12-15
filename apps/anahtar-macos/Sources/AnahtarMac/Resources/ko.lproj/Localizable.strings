@@ -299,6 +299,13 @@
 "cli.remove_failed" = "명령을 제거하지 못했습니다. 다시 시도하고, 요청이 나오면 Mac 암호를 입력해 주세요.";
 "cli.card_title" = "터미널에서 Anahtar 사용하기";
 "cli.card_dismiss" = "숨기기";
+"cli.session_length" = "명령줄 세션 길이";
+"cli.session_length_note" = "터미널에서 anahtar unlock을 실행한 뒤 스크립트용으로 보관함이 열려 있는 시간입니다. 그동안에는 스크립트가 묻지 않고 항목을 읽을 수 있습니다. 더 일찍 끝내려면 anahtar lock을 실행해 주세요.";
+"cli.session_length_unavailable" = "응용 프로그램 폴더에서 Anahtar를 열면 바꿀 수 있습니다.";
+"cli.session_length_failed" = "세션 길이를 저장하지 못했습니다. 다시 시도해 주세요.";
+"cli.session_one_hour" = "1시간";
+"cli.session_hours" = "%d시간";
+"cli.session_minutes" = "%d분";
 /* Command-line access */
 "agent.section" = "명령줄";
 "agent.setting_toggle" = "명령줄 요청 허용";
