@@ -408,6 +408,15 @@ struct EntryListView: View {
                 Button("＋") { model.prepareAddEntry() }
                     .help(L10n.text("items.add"))
                     .accessibilityLabel(L10n.text("items.add"))
+                // Mouse path for e / dd; these lived in the removed detail pane.
+                Button("✎") { model.prepareEditEntry() }
+                    .help(L10n.text("detail.edit"))
+                    .accessibilityLabel(L10n.text("detail.edit"))
+                    .disabled(model.selectedDetail == nil)
+                Button("⌫") { model.deleteSelectedEntry() }
+                    .help(L10n.text("detail.trash"))
+                    .accessibilityLabel(L10n.text("detail.trash"))
+                    .disabled(model.selectedEntryID == nil)
                 Spacer()
             }
             .buttonStyle(.borderless)

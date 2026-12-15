@@ -52,6 +52,64 @@ See `docs/threat-model.md` for the detailed threat model.
 - Existing output files are protected unless `--force` is passed.
 - `input == output` is rejected for write commands.
 
+## Installation
+
+Requirements: macOS 13 or later on Apple silicon, Rust (stable, via `rustup`), and Xcode Command Line Tools (`xcode-select --install`).
+
+### 1. Install the app
+
+```bash
+git clone git@github.com:scubedoo187/anahtar.git
+cd anahtar
+scripts/build-alpha.sh
+ditto dist/anahtar-closed-alpha-*-arm64/Anahtar.app /Applications/Anahtar.app
+open /Applications/Anahtar.app
+```
+
+The alpha app is unsigned. If macOS blocks the first launch, allow it once in **System Settings > Privacy & Security** (only for a build you built or trust). To update, quit Anahtar and repeat the `build-alpha.sh` and `ditto` steps; settings and recent vaults are kept.
+
+### 2. Install the `anahtar` command
+
+```bash
+cargo install --path crates/anahtar-cli
+anahtar --version
+```
+
+This puts `anahtar` in `~/.cargo/bin`, which `rustup` adds to `PATH`. If your shell says `command not found`, add it and open a new terminal:
+
+```bash
+echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.zshrc   # zsh (macOS default)
+fish_add_path ~/.cargo/bin                                # fish
+```
+
+Optional shell completions (zsh example):
+
+```bash
+mkdir -p ~/.zfunc && anahtar completions zsh > ~/.zfunc/_anahtar
+# add once to ~/.zshrc, before compinit:  fpath=(~/.zfunc $fpath)
+```
+
+### 3. Set a default vault
+
+So that commands work without `--vault`:
+
+```bash
+anahtar config set vault ~/path/to/vault.kdbx
+anahtar config set key-file ~/path/to/vault.keyx   # only if your vault uses a key file
+anahtar config show
+anahtar list                                       # uses the default vault
+```
+
+The path is stored as an absolute path in `~/Library/Application Support/anahtar/config.toml`, so it works from any directory. `--vault <path>` on any command still overrides it. See [Config and default vault](#config-and-default-vault) for all settings.
+
+### Uninstall
+
+```bash
+cargo uninstall anahtar-cli
+rm -rf /Applications/Anahtar.app
+rm -rf ~/Library/Application\ Support/anahtar   # CLI config (vault files are not touched)
+```
+
 ## Build, test, and install
 
 ```bash
