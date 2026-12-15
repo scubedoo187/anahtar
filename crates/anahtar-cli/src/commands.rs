@@ -1,3 +1,4 @@
+use crate::agent;
 use crate::cli::{Cli, Command, GroupCommand};
 use crate::clipboard::copy_with_clear;
 use crate::config::{handle_config, load_config, validate_generator_length};
@@ -350,6 +351,35 @@ pub fn run(cli: Cli) -> Result<()> {
                 print_totp(&code);
             }
         }
+        Command::Status { json, wait } => {
+            std::process::exit(agent::status(&agent::Client::from_env(), json, wait))
+        }
+        Command::Read {
+            reference,
+            json,
+            wait,
+        } => std::process::exit(agent::read(
+            &agent::Client::from_env(),
+            &reference,
+            json,
+            wait,
+        )),
+        Command::Run {
+            env,
+            json,
+            wait,
+            no_mask,
+            command,
+        } => std::process::exit(agent::run(
+            &agent::Client::from_env(),
+            agent::RunOptions {
+                env: &env,
+                command: &command,
+                json_output: json,
+                wait,
+                no_mask,
+            },
+        )),
     }
     Ok(())
 }
