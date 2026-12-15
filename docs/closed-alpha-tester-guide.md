@@ -27,6 +27,8 @@
 - Copy a test password or login code and confirm it clears after the time selected in Settings.
 - Leave Anahtar unused and confirm it locks after five minutes by default.
 - Use only the keyboard: `j`/`k` or the arrow keys move, `h`/`l` switch between folders and items, `Enter` copies the password, `Control-Enter` copies the username, `Command-Enter` opens the item in its own window, and `Esc` closes it. Press `/` or `Command-F` to search, then `Enter` to jump to the first result. You can change these keys in **Settings › Keyboard**.
+- Delete a test item, open **Recycle Bin**, and try deleting it again (permanent) or **Empty Recycle Bin**.
+- Install the `anahtar` command from **Settings › General › Command Line**, open Terminal, and run `anahtar status`. With the vault unlocked, try `anahtar read anahtar://<item title>/username` and approve or deny the request in Anahtar.
 
 Settings also offers **Never** for automatic locking and clipboard clearing. These choices leave information exposed for longer, so use them only for a deliberate test and restore a timed setting afterward.
 
@@ -75,6 +77,8 @@ Never send a vault, password, key file, private screenshot, app support folder, 
 - 테스트 암호나 로그인 코드를 복사하고, 설정에서 선택한 시간이 지나면 복사된 값이 지워지는지 확인하세요.
 - Anahtar를 사용하지 않고 두어 기본값인 5분 후에 잠기는지 확인하세요.
 - 키보드만으로 써 보세요. `j`/`k`나 방향키로 이동하고, `h`/`l`로 폴더와 항목 사이를 오갑니다. `Enter`는 암호, `Control-Enter`는 사용자 이름을 복사하고, `Command-Enter`는 항목을 별도 창으로 열며 `Esc`로 닫습니다. `/`나 `Command-F`로 검색한 뒤 `Enter`를 누르면 첫 결과로 이동합니다. 이 키들은 **설정 › 키보드**에서 바꿀 수 있습니다.
+- 테스트 항목을 삭제한 뒤 **휴지통**을 열어 한 번 더 삭제(영구 삭제)하거나 **휴지통 비우기**를 해 보세요.
+- **설정 › 일반 › 명령줄**에서 `anahtar` 명령을 설치하고, 터미널에서 `anahtar status`를 실행해 보세요. 보관함이 열린 상태에서 `anahtar read anahtar://<항목 이름>/username`을 실행하고 Anahtar에 뜨는 요청을 허용하거나 거부해 보세요.
 
 설정에서 자동 잠금과 복사한 값 지우기를 **안 함**으로 선택할 수도 있습니다. 정보가 더 오래 노출되므로 의도적인 테스트에만 사용하고, 끝난 뒤 시간이 지정된 설정으로 되돌리세요.
 

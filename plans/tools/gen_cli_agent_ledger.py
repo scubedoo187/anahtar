@@ -51,10 +51,20 @@ DECISIONS = [
 # id -> (state, note)   state: todo | doing | done
 STATUS = {t[0]: ("todo", "") for t in TASKS}
 STATUS.update({
+    "T1": ("done", "<code>666107e</code>"), "T2": ("done", "<code>e857cbf</code>"), "T3": ("done", "<code>af4a6d7</code>"), "T4": ("done", "<code>e963944</code>, <code>a57912f</code>"),
+    "T5": ("done", "<code>a57912f</code>"), "T6": ("done", "<code>3cc3283</code>"),
+    "T7": ("done", "<code>48467d4</code>"), "T8": ("done", "<code>48467d4</code>"),
+    "T9": ("done", "<code>f04867f</code>"), "T10": ("done", "<code>2959eed</code>"),
+    "T11": ("done", "문서 커밋"),
 })
 
 LOG = [
     ("계획", "2026-12-15 사용자 승인(「모두 원장에 정리하고 자율주행」). 설계 원문 plans/cli-install-and-agent-access.md"),
+    ("실행 시작", "worktree 3개(lane/trash · lane/cli · lane/agent)에서 레인별 서브에이전트 동시 진행. 레인 안에서는 DAG 순서대로, 병합과 T11·T12는 메인"),
+    ("레인 C 완료", "T7–T10 병합(<code>b1a7484</code>, 충돌 6파일 모두 양쪽 유지). 디버그 앱 종단 시나리오 22건 통과: 잠김 4·승인·거부 5·10분 허용·사용 중 8·없음 6·모호 7·잘못된 참조 2·run 가리기와 자식 종료 코드·꺼짐 9·잠그면 소켓 제거·--wait·120초 시간 초과. 미확인: 종료 코드 3(실제 앱이 떠 있어 단위 테스트로만), totp(테스트 금고에 없음). 설계 조정: 10분 허용은 가장 가까운 비셸 프로그램 기준, 제목만 참조 허용, 꺼짐 표시 파일, 승인창 Return 기본값 없음"),
+    ("병합 검증", "세 레인 병합 후 alpha-preflight 통과, 경고 0, 하네스 12개(설치기 6·에이전트 7 포함)"),
+    ("레인 B 완료", "T3–T6 병합. preflight 통과(설치기 하네스 6건, 번들 CLI --version). 실앱: 임시 링크 폴더로 잠금 화면 카드 설치·설정 제거·남의 파일 충돌 보고 확인. install.sh는 임시 경로에서 bash 3.2·5로 확인. 미확인: 관리자 암호 창·sudo(이 Mac은 /usr/local/bin에 쓰기 가능), 실제 /Applications 설치. 결정: /usr/local/bin에 남의 anahtar가 있으면 ~/.local/bin으로 우회하지 않고 멈춰 알림"),
+    ("레인 A 완료", "T1·T2 병합(<code>678f074</code>). 휴지통 없음·빈 휴지통은 저장하지 않고 오류로 돌려줌(불필요한 백업 방지). 테스트 금고 실앱: 휴지통 이동 → 완전 삭제 → 2건 비우기, 빈 휴지통에서 버튼 비활성 확인. 새 테스트 2건(core·FFI)"),
 ]
 
 

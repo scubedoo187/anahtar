@@ -69,6 +69,14 @@ The app generates a fresh 256-bit IPC session token for each unlock, writes its 
 
 A production XPC boundary needs a launchd-managed broker: anonymous `NSXPCListenerEndpoint` objects may only be transferred through an existing XPC connection and cannot be serialized into the session descriptor. A broker can retain the app's endpoint, authenticate signed clients with a code-signing requirement, and forward requests without receiving vault credentials. This still cannot prove which process invoked the genuine native host; explicit approval and clear RP/origin/entry presentation remain required defenses against same-user malware.
 
+## Command-line and agent requests
+
+`anahtar status`, `read`, and `run` talk to the running app over a Unix domain socket in `~/Library/Application Support/Anahtar/` (directory 0700, socket 0600). The socket exists only while a vault is unlocked and the setting **Allow command-line requests** is on; it is removed on lock, auto-lock, setting off, and quit. Requests are bounded (16 KiB, one per connection, 30 s to send). The CLI never handles the master password or key file.
+
+Every value request needs approval in the app. The prompt shows the requesting process chain (peer pid from `LOCAL_PEERPID`, up to four ancestors), the item, folder, and field. Only one prompt can be open; others get `busy`. Unanswered prompts are denied after 120 seconds. The default button is not Return, so typing in another app while Anahtar comes forward cannot approve. "Allow for 10 Minutes" is keyed by item, field, and the nearest non-shell requesting program, and every grant is cleared on lock.
+
+Residual risks: any same-user process can connect and ask, so the prompt is the defense; approved values cross the socket in plain text within the user's account (the clipboard has the same trust level); `read` prints the value to stdout, so agents are told to prefer `run`, which injects values into a child's environment and masks them in its output (masking is best effort and does not cover values the child transforms or writes elsewhere). The unsigned alpha cannot verify the caller's code signature.
+
 ## Public repo hygiene
 
 Do not commit real `.kdbx`, `.kdb`, `.key`, or `.keyx` files. Do not commit private vault paths, screenshots, copied secrets, or generated output containing real credentials.

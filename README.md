@@ -109,6 +109,18 @@ anahtar list                                       # uses the default vault
 
 The path is stored as an absolute path in `~/Library/Application Support/anahtar/config.toml`, so it works from any directory. `--vault <path>` on any command still overrides it. See [Config and default vault](#config-and-default-vault) for all settings.
 
+### 4. Let scripts and AI agents use a password (optional)
+
+With Anahtar open and unlocked, a script or agent can ask for a value; Anahtar shows who is asking and waits for your approval.
+
+```bash
+anahtar status
+anahtar run --env GITHUB_TOKEN=anahtar://Web/GitHub/password -- gh repo list   # value masked in output
+anahtar read anahtar://Web/GitHub/username                                     # prints the value
+```
+
+References, exit codes, and agent guidance: [`docs/cli-agent-access.md`](docs/cli-agent-access.md). Turn it off in **Settings > General > Allow command-line requests**.
+
 ### Uninstall
 
 Use **Settings > General > Command Line > Uninstall** first to remove the command link, then:
