@@ -70,3 +70,18 @@ When the socket is missing: CLI checks whether the app is running (`pgrep`-equiv
 - The value crosses the socket in plain text inside the user's own account (same trust level as the clipboard path).
 - `read` prints the secret to stdout; agents should prefer `run` so the value goes into the child's environment and is masked in output.
 - Ad-hoc signing means no code-signature check of the CLI for now; revisit with signing.
+
+## Phase 2: CLI session without the app (2026-12-15)
+
+User decision: add an unlocked CLI session (option 2, `ssh-agent` style) so `read`/`run` work without the Anahtar app. Expiry has a default and is configurable in app Settings and in the CLI config.
+
+| # | Topic | Decision |
+|---|---|---|
+| S1 | Commands | `anahtar unlock [--vault P] [--key-file K] [--ttl 4h]` asks the master password once (terminal prompt), verifies it, and starts a background session process; `anahtar lock` ends it; `anahtar status` shows the session (vault file name, time left) as well as the app |
+| S2 | Expiry | Absolute expiry, default **4 hours**. Allowed: 1h, 2h, 4h, 8h, 12h (CLI also accepts minutes 15–720 via `--ttl 90m`). Config key `session_ttl_minutes` (`anahtar config set session-ttl 4h`); app Settings › General › Command Line shows a picker that writes the same config key (via the bundled CLI) |
+| S3 | Where values come from | `read`/`run` use the session when one is running; otherwise they fall back to the app approval path (phase 1). `--via app` / `--via session` forces one |
+| S4 | Session process | Re-exec of the same binary (hidden subcommand), detached (`setsid`), password passed over a pipe, never argv/env. Holds credentials in memory (zeroized on exit) and the opened vault; reopens when the vault file's mtime/size changes. Exits at expiry, on `anahtar lock`, on SIGTERM, or if the vault can no longer be opened |
+| S5 | Socket | `~/Library/Application Support/anahtar/session.sock` (dir 0700, socket 0600), same JSON protocol v1 (`status`, `read`). Rejects peers with a different uid (`getpeereid`). Override `ANAHTAR_SESSION_SOCKET` for tests |
+| S6 | Resolution | Same reference rules as the app (folder/title, title-only, id; recycle bin only by id; `%2F`), implemented in Rust, with not-found / ambiguous / empty-field answers |
+| S7 | No approval | While a session is open any program running as the user can read any item without a prompt. This is the user's explicit choice; docs and the `unlock` output say so, and recommend `anahtar lock` when done |
+| S8 | Never written | The master password and decrypted vault are never written to disk, logs, or the socket except the requested field value |

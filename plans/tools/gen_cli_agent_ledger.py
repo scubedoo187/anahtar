@@ -12,6 +12,7 @@ LANES = {
     "B": ("CLI 배포", "#2563eb"),
     "C": ("에이전트 접근", "#7c3aed"),
     "D": ("마무리", "#6b7280"),
+    "E": ("CLI 세션", "#0d9488"),
 }
 
 # id, title, lane, deps, description, done criterion
@@ -28,6 +29,11 @@ TASKS = [
     ("T10", "CLI ↔ 앱 종단 확인", "C", ["T8", "T9"], "실제 앱과 CLI로 status/read/run 전 경로, 잠금·거부·없음·모호 오류", "실앱 시나리오 전부 통과"),
     ("T11", "문서", "D", ["T2", "T5", "T6", "T10"], "README 설치 절 갱신, docs/cli-agent-access.md, threat-model, 테스터 가이드 (D15)", "문구 검사 통과, 문서 명령 실제 실행"),
     ("T12", "통합 검증·배포", "D", ["T11"], "preflight 전체, dist 빌드, /Applications 설치, 실앱 확인, 원장 기록", "preflight 통과 + 실앱 확인"),
+    ("T13", "세션 프로세스·unlock/lock", "E", ["T12"], "anahtar unlock(암호 1회)·lock, 백그라운드 세션, 만료 기본 4시간, 파일 변경 시 다시 열기 (S1, S2, S4, S8)", "unlock → 만료·lock·SIGTERM으로 종료 확인"),
+    ("T14", "세션 소켓·참조 해석", "E", ["T13"], "session.sock 0600·uid 확인, 프로토콜 v1, Rust 참조 해석(앱과 같은 규칙) (S5, S6)", "cargo test: 해석·없음·모호·빈 필드·다른 uid 거절"),
+    ("T15", "read/run 경로 선택·status", "E", ["T14"], "세션 있으면 세션, 없으면 앱 승인. --via, status에 세션 남은 시간 (S3)", "세션/앱 양쪽 경로 실행 확인"),
+    ("T16", "만료 설정 (config·앱)", "E", ["T12"], "config session_ttl_minutes(set session-ttl 4h), 설정 › 명령줄에 만료 시간 선택 (S2)", "config 왕복 + 앱에서 바꾼 값이 CLI에 반영"),
+    ("T17", "문서·검증·배포", "E", ["T15", "T16"], "README·cli-agent-access·위협 모델(S7), preflight, 설치, 실제 확인", "preflight 통과 + 설치본으로 unlock→read→lock"),
 ]
 
 DECISIONS = [
@@ -56,13 +62,15 @@ STATUS.update({
     "T7": ("done", "<code>48467d4</code>"), "T8": ("done", "<code>48467d4</code>"),
     "T9": ("done", "<code>f04867f</code>"), "T10": ("done", "<code>2959eed</code>"),
     "T11": ("done", "<code>d12f99c</code>"),
-    "T12": ("done", "<code>4bf4abc</code>, <code>30dd356</code>"),
+    "T12": ("done", "<code>4bf4abc</code>, <code>30dd356</code>, <code>bdbbfc9</code>"),
 })
 
 LOG = [
     ("계획", "2026-12-15 사용자 승인(「모두 원장에 정리하고 자율주행」). 설계 원문 plans/cli-install-and-agent-access.md"),
     ("실행 시작", "worktree 3개(lane/trash · lane/cli · lane/agent)에서 레인별 서브에이전트 동시 진행. 레인 안에서는 DAG 순서대로, 병합과 T11·T12는 메인"),
     ("레인 C 완료", "T7–T10 병합(<code>b1a7484</code>, 충돌 6파일 모두 양쪽 유지). 디버그 앱 종단 시나리오 22건 통과: 잠김 4·승인·거부 5·10분 허용·사용 중 8·없음 6·모호 7·잘못된 참조 2·run 가리기와 자식 종료 코드·꺼짐 9·잠그면 소켓 제거·--wait·120초 시간 초과. 미확인: 종료 코드 3(실제 앱이 떠 있어 단위 테스트로만), totp(테스트 금고에 없음). 설계 조정: 10분 허용은 가장 가까운 비셸 프로그램 기준, 제목만 참조 허용, 꺼짐 표시 파일, 승인창 Return 기본값 없음"),
+    ("2차 범위 승인", "2026-12-15 사용자: 앱 없이 쓰는 CLI 세션(2번 방식), 만료 시간 기본값 + 설정·config에서 변경. 기본 4시간 결정. 설계 S1–S8은 설계 문서 「Phase 2」"),
+    ("실사용 중 고친 결함", "승인 전에 「없음·여러 개·빈 필드」를 알려 줘 승인 없이 금고 구성을 알아낼 수 있었음 → 모든 요청에 승인창 먼저(<code>bdbbfc9</code>). 실제 금고에서 거부 5 → 허용 후 6 확인"),
     ("통합 검증 중 고친 결함", "① 배포 빌드에서 에이전트 하네스가 SIGPIPE(141)로 간헐 종료(40회 중 11회). 같은 경로가 앱 두 개가 떠 있을 때 실제 앱을 죽일 수 있어 서버 시작 시 SIGPIPE 무시 + 확인용 소켓에도 방지 설정 → 60/60 통과(<code>4bf4abc</code>) ② Claude Code 실행 파일 이름이 버전 번호라 승인창 제목이 「“2.1.345”에서…」로 표시 → 이름으로 읽히는 상위 폴더(claude)를 표시(<code>30dd356</code>)"),
     ("배포본 실확인", "dist 앱 + 앱 안 CLI, 임시 소켓·테스트 금고 사본: 잠김 4 → 잠금 해제 후 status 0, 소켓 0600, 승인창에 항목·필드·프로그램 사슬·위치 표시, 이번만 허용 → 값 반환, 거부 → 5, run 가리기·자식 종료 코드 3 유지, 승인창 제목 「claude」"),
     ("설치", "scripts/install.sh --yes로 /Applications 교체 + /usr/local/bin/anahtar 링크. 새 셸에서 anahtar --version, anahtar status(잠김 4) 확인"),
@@ -150,7 +158,7 @@ def main():
 <title>Anahtar · CLI 설치·에이전트 접근·완전 삭제 · Plan Ledger</title>
 <style>
 {CSS}</style></head><body><main>
-<h1>CLI 설치·에이전트 접근·완전 삭제 — Plan Ledger</h1>
+<h1>CLI 설치·에이전트 접근·완전 삭제·CLI 세션 — Plan Ledger</h1>
 <div class="meta">Anahtar · 작성 2026-12-15 · 브랜치 <code>improve/native-perf-safety</code> · 설계 원문 <code>plans/cli-install-and-agent-access.md</code> · 생성기 <code>plans/tools/gen_cli_agent_ledger.py</code> · 진행: <b>{done}/{len(TASKS)} 완료</b></div>
 
 <h2>1. 결정 (D1–D15)</h2>
