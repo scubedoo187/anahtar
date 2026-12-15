@@ -16,11 +16,13 @@ esac
 cd "$ROOT"
 rustup target add "$RUST_TARGET"
 cargo build -p anahtar-ffi --release --target "$RUST_TARGET"
+cargo build -p anahtar-cli --release --target "$RUST_TARGET"
 ANAHTAR_RUST_TARGET="$RUST_TARGET" swift build --package-path "$APP_DIR" -c release
 
 rm -rf "$BUNDLE_DIR"
-mkdir -p "$BUNDLE_DIR/Contents/MacOS" "$BUNDLE_DIR/Contents/Resources"
+mkdir -p "$BUNDLE_DIR/Contents/MacOS" "$BUNDLE_DIR/Contents/Resources" "$BUNDLE_DIR/Contents/Helpers"
 cp "$EXECUTABLE" "$BUNDLE_DIR/Contents/MacOS/Anahtar"
+install -m 755 "$ROOT/target/$RUST_TARGET/release/anahtar" "$BUNDLE_DIR/Contents/Helpers/anahtar"
 if [[ ! -d "$RESOURCE_BUNDLE" ]]; then
   echo "Missing localization resource bundle: $RESOURCE_BUNDLE" >&2
   exit 1
