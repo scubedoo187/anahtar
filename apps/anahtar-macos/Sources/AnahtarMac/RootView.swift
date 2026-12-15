@@ -338,6 +338,10 @@ struct GroupListView: View {
                     .disabled(model.selectedGroup == nil)
                 Button(L10n.text("folders.delete")) { model.deleteSelectedGroup() }
                     .disabled(model.selectedGroup == nil)
+                if model.isRecycleBinSelected {
+                    Button(L10n.text("folders.empty_bin")) { model.emptyRecycleBin() }
+                        .disabled(model.recycleBinEntryCount == 0)
+                }
             }
             .buttonStyle(.borderless)
             .padding(8)

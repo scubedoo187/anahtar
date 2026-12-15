@@ -536,9 +536,12 @@ final class AppModel: ObservableObject {
 
     func deleteSelectedEntry() {
         guard unlocked, let selectedEntryID else { return }
+        // Items already in the recycle bin are deleted for good (D14).
+        let permanent = entries.first { $0.id == selectedEntryID }
+            .map { isPath(normalizeGroupPath($0.group_path), inside: recycleBinPath) } ?? false
         guard confirm(
-            title: L10n.text("items.trash_title"),
-            message: L10n.text("items.trash_message")
+            title: L10n.text(permanent ? "items.delete_permanently_title" : "items.trash_title"),
+            message: L10n.text(permanent ? "items.delete_permanently_message" : "items.trash_message")
         ) else { return }
         let request = EntryIdFfiRequest(
             path: vaultPath,
@@ -552,10 +555,34 @@ final class AppModel: ObservableObject {
         let list = filteredEntries
         let index = list.firstIndex { $0.id == selectedEntryID }
         let nextID = index.flatMap { i in i + 1 < list.count ? list[i + 1].id : (i > 0 ? list[i - 1].id : nil) }
-        perform(write: true, { try $0.trashEntry(request) }) { [weak self] report in
+        perform(write: true, { try permanent ? $0.deleteEntry(request) : $0.trashEntry(request) }) { [weak self] report in
             guard let self else { return }
             await refreshAfterWrite(selecting: nextID)
-            statusMessage = "\(L10n.text("items.moved_to_trash")) \(writeStatus(report))"
+            statusMessage = "\(L10n.text(permanent ? "items.deleted_permanently" : "items.moved_to_trash")) \(writeStatus(report))"
+        }
+    }
+
+    var isRecycleBinSelected: Bool {
+        selectedGroup != nil && selectedGroup == recycleBinPath
+    }
+
+    /// Entries in the recycle bin and its subfolders.
+    var recycleBinEntryCount: Int {
+        entries.filter { isPath(normalizeGroupPath($0.group_path), inside: recycleBinPath) }.count
+    }
+
+    func emptyRecycleBin() {
+        let count = recycleBinEntryCount
+        guard unlocked, count > 0 else { return }
+        guard confirm(
+            title: L10n.text("folders.empty_bin_title"),
+            message: L10n.format("folders.empty_bin_message", count)
+        ) else { return }
+        let request = VaultWriteFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), backup_dir: nil, no_backup: false)
+        perform(write: true, { try $0.emptyRecycleBin(request) }) { [weak self] report in
+            guard let self else { return }
+            await refreshAfterWrite(selecting: nil)
+            statusMessage = "\(L10n.text("folders.bin_emptied")) \(writeStatus(report))"
         }
     }
 

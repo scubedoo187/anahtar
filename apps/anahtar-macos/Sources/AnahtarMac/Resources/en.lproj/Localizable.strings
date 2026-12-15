@@ -69,6 +69,10 @@
 "folders.rename_message" = "Enter a new name for this folder.";
 "folders.delete_title" = "Delete Folder";
 "folders.delete_message" = "Delete the empty folder “%@”? This cannot be undone.";
+"folders.empty_bin" = "Empty Recycle Bin";
+"folders.empty_bin_title" = "Empty Recycle Bin";
+"folders.empty_bin_message" = "Permanently delete %d items in the recycle bin? This can't be undone.";
+"folders.bin_emptied" = "Recycle bin emptied.";
 
 "items.search_placeholder" = "Search saved items";
 "items.search" = "Search";
@@ -89,6 +93,9 @@
 "items.trash_title" = "Move Item to Trash";
 "items.trash_message" = "Move this item to Trash? You can move it back later.";
 "items.moved_to_trash" = "Item moved to Trash.";
+"items.delete_permanently_title" = "Delete Permanently";
+"items.delete_permanently_message" = "Delete this item permanently? This can't be undone.";
+"items.deleted_permanently" = "Item deleted permanently.";
 "items.select_title" = "Select an item";
 "items.select_subtitle" = "Choose an item to view its details.";
 
