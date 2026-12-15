@@ -10,6 +10,7 @@ import AnahtarDiagnostics
 import AnahtarEntryDestination
 import AnahtarPasswordGenerator
 import AnahtarKeymap
+import AnahtarAgentIpc
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -139,6 +140,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var clipboardClearInterval = SecurityIntervalPreferences.loadClipboardClear()
     @Published private(set) var minimizeAfterPasswordCopy = SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy()
     @Published private(set) var passwordGeneratorOptions = PasswordGeneratorPreferences.load()
+    @Published var agentAccessEnabled = AppModel.loadAgentAccessEnabled()
+    var agentServer: AgentSocketServer?
+    var agentGrants = AgentGrantStore()
+    var pendingAgentApproval: PendingAgentApproval?
 
     private static let recentVaultsKey = "AnahtarRecentVaults"
     private static var browserSignInPreviewEnabled: Bool {
@@ -213,6 +218,13 @@ final class AppModel: ObservableObject {
     init() {
         loadRecentVaults()
         configureGlobalShortcut()
+        syncAgentDisabledMarker()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stopAgentServer()
+                try? FileManager.default.removeItem(atPath: Self.agentDisabledMarkerPath)
+            }
+        }
         if let recent = recentVaults.first {
             vaultPath = recent.path
             keyFilePath = recent.keyFilePath ?? ""
@@ -289,7 +301,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func bringAnahtarToFront() {
+    func bringAnahtarToFront() {
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         let candidates = NSApp.windows.filter { !($0 is NSPanel) }
@@ -827,6 +839,7 @@ final class AppModel: ObservableObject {
             unlocked = true
             sessionPassword = password
             startPasskeyIpcServer()
+            startAgentServer()
             startIdleLockMonitor()
             rememberCurrentVault()
             cancelCreateVault()
@@ -877,6 +890,7 @@ final class AppModel: ObservableObject {
                 unlocked = true
                 sessionPassword = password
                 startPasskeyIpcServer()
+                startAgentServer()
                 startIdleLockMonitor()
                 rememberCurrentVault()
                 masterPassword = ""
@@ -1056,6 +1070,7 @@ final class AppModel: ObservableObject {
             )
         }
         stopPasskeyIpcServer(allowPendingResponses: true)
+        stopAgentServer()
         if unlocked {
             savedCursors[vaultPath] = SavedCursor(
                 focus: focus == .items ? .items : .groups,

@@ -299,3 +299,14 @@
 "cli.remove_failed" = "Couldn't remove the command. Try again and enter your Mac password when asked.";
 "cli.card_title" = "Use Anahtar from Terminal";
 "cli.card_dismiss" = "Hide";
+/* Command-line access */
+"agent.section" = "Command Line";
+"agent.setting_toggle" = "Allow command-line requests";
+"agent.setting_note" = "Scripts and AI tools can ask for an item with the anahtar command while the vault is unlocked. You approve each request here.";
+"agent.unavailable" = "Command-line requests are not available right now.";
+"agent.approval_title" = "Allow “%@” to use an item?";
+"agent.approval_message" = "Item: %@\nField: %@\n\nRequested by: %@\nProgram: %@\n\nAllow only if you started this.";
+"agent.unknown_program" = "Unknown program";
+"agent.deny" = "Deny";
+"agent.allow_once" = "Allow Once";
+"agent.allow_ten_minutes" = "Allow for 10 Minutes";

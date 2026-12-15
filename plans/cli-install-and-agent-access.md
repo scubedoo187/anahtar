@@ -54,6 +54,15 @@ Response:
 
 When the socket is missing: CLI checks whether the app is running (`pgrep`-equivalent via `NSRunningApplication` is not available in Rust → check for the process by bundle path with `ps`); running → `locked` (4), else `app not running` (3). `--wait N` polls for the socket every 0.5 s up to N seconds.
 
+### Implementation notes (lane C)
+
+- Ref resolution: `anahtar://<title>/<field>` (no folder) matches the title in any folder, so a title used twice returns `ambiguous` with candidate ids. Path refs skip the recycle bin; id refs do not. Segments may be percent-encoded (`%2F` for a `/` in a title).
+- D8 "top requesting program": the grant is tied to the *nearest* non-shell ancestor of the CLI (`claude` in `anahtar ← zsh ← claude ← Terminal`), not the outermost one shown, so a grant never covers a whole terminal app.
+- D9 "disabled": while the setting is off the app keeps an empty marker `<socket path>.disabled` (removed when the setting is on and on quit). With no socket, the CLI answers 3 if no `Anahtar` process runs, else 9 if the marker exists, else 4.
+- `ANAHTAR_AGENT_SOCKET` overrides the socket path for both app and CLI (tests never touch the real path).
+- App-side read failures after approval come back as `not_found` (exit 6). `bad_request` from the app exits 1; CLI-side syntax errors exit 2.
+- The approval alert has no Return default (Deny answers Escape) because the app comes forward while the user may be typing elsewhere.
+
 ## Threat notes
 
 - Same-user malware can connect to the socket like any program; the approval prompt with the process chain is the defense. Grants are short and cleared on lock.

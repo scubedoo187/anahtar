@@ -109,6 +109,16 @@ struct AnahtarSettingsView: View {
             }
             .onAppear { commandLine.refresh() }
 
+            Section(L10n.text("agent.section")) {
+                Toggle(L10n.text("agent.setting_toggle"), isOn: Binding(
+                    get: { model.agentAccessEnabled },
+                    set: { model.setAgentAccessEnabled($0) }
+                ))
+                Text(L10n.text("agent.setting_note"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section(L10n.text("browser_signin.title")) {
                 Label(L10n.text("common.coming_soon"), systemImage: "clock")
                     .fontWeight(.semibold)

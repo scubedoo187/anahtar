@@ -242,6 +242,45 @@ pub enum Command {
         #[arg(long)]
         clear_after: Option<u64>,
     },
+    /// Check whether the running Anahtar app is unlocked and accepts command-line requests.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Status {
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    /// Print one value from the running Anahtar app after you approve it there.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Read {
+        /// anahtar://<folder>/<title>/<field> or anahtar://<id>/<field>
+        reference: String,
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    /// Run a command with values from Anahtar in its environment; they are masked in its output.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Run {
+        /// Environment variable to set, e.g. GITHUB_TOKEN=anahtar://Web/GitHub/password
+        #[arg(long = "env", value_name = "NAME=REF", required = true)]
+        env: Vec<String>,
+        /// Report Anahtar errors as JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+        /// Do not replace the values in the command's output.
+        #[arg(long)]
+        no_mask: bool,
+        /// The command and its arguments, after --
+        #[arg(last = true, required = true, value_name = "CMD")]
+        command: Vec<String>,
+    },
     /// Display or copy a TOTP code without exposing the OTP URI.
     Totp {
         #[arg(long)]
