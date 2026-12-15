@@ -357,6 +357,8 @@ public final class AgentSocketServer: @unchecked Sendable {
     /// Creates the parent directory (0700 when new) and the socket (0600). Refuses to replace
     /// a path that another live server answers on or that is not a socket.
     public func start() throws {
+        // A peer that hangs up must cost an EPIPE, never the process: SO_NOSIGPIPE alone still let SIGPIPE through.
+        signal(SIGPIPE, SIG_IGN)
         guard listenSource == nil else { return }
         var address = sockaddr_un()
         let pathBytes = Array(path.utf8)
@@ -422,6 +424,9 @@ public final class AgentSocketServer: @unchecked Sendable {
         guard (info.st_mode & S_IFMT) == S_IFSOCK else { throw AgentSocketError.notASocket }
         let probe = socket(AF_UNIX, SOCK_STREAM, 0)
         guard probe >= 0 else { throw AgentSocketError.system("socket", errno) }
+        // Closing a probe that reached a live server can raise SIGPIPE, which would kill the app.
+        var on: Int32 = 1
+        setsockopt(probe, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         defer { close(probe) }
         var address = address
         let connected = withUnsafePointer(to: &address) {
