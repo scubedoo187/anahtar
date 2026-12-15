@@ -77,6 +77,12 @@ Every value request needs approval in the app, including references that match n
 
 Residual risks: any same-user process can connect and ask, so the prompt is the defense; approved values cross the socket in plain text within the user's account (the clipboard has the same trust level); `read` prints the value to stdout, so agents are told to prefer `run`, which injects values into a child's environment and masks them in its output (masking is best effort and does not cover values the child transforms or writes elsewhere). The unsigned alpha cannot verify the caller's code signature.
 
+## Command-line session (`anahtar unlock`)
+
+`anahtar unlock` asks for the master password on the terminal, verifies it, and passes it over a pipe (never argv or the environment) to a detached session process that keeps the credentials (zeroized on exit) and the opened vault in memory. The process serves `status` and `read` on `~/Library/Application Support/anahtar/session.sock` (directory 0700, socket 0600), rejects peers with another uid (`getpeereid`), and exits at an absolute expiry (default 4 hours, 15 minutes to 12 hours, `session_ttl_minutes`), on `anahtar lock`, on SIGTERM/SIGINT, or when the vault can no longer be opened; it removes its socket on exit and reopens the vault when the file changes.
+
+Unlike the app path, a session does **not** ask for approval: while it is open, any process running as the user can read any item in that vault, including whether items exist. This is an explicit user choice for unattended agent work. Mitigations are the expiry, `anahtar lock`, the warning printed by `unlock`, and agent guidance that agents must never run `unlock` themselves. The session holds secrets in process memory, which an attacker able to read the user's process memory could extract (out of scope above).
+
 ## Public repo hygiene
 
 Do not commit real `.kdbx`, `.kdb`, `.key`, or `.keyx` files. Do not commit private vault paths, screenshots, copied secrets, or generated output containing real credentials.

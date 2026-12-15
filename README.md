@@ -121,6 +121,17 @@ anahtar read anahtar://Web/GitHub/username                                     #
 
 References, exit codes, and agent guidance: [`docs/cli-agent-access.md`](docs/cli-agent-access.md). Turn it off in **Settings > General > Allow command-line requests**.
 
+Without the app, open a time-limited command-line session instead (no approval prompts while it is open):
+
+```bash
+anahtar unlock                     # asks the master password once; default 4 hours
+anahtar read anahtar://Web/GitHub/username
+anahtar lock                       # end it early
+anahtar config set session-ttl 8h  # or Settings > General > Command Line (1-12 hours)
+```
+
+While a session is open, any program running as you can read items from that vault without asking. Lock it when you are done.
+
 ### Uninstall
 
 Use **Settings > General > Command Line > Uninstall** first to remove the command link, then:
