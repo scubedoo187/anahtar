@@ -277,3 +277,18 @@
 "keyboard.action.detailToggleReveal" = "Show or hide password";
 /* Detail window */
 "detail.window.copy_hint" = "Press Return to copy.";
+
+"cli.section" = "Command Line";
+"cli.install" = "Install";
+"cli.uninstall" = "Uninstall";
+"cli.unavailable" = "The anahtar command can be installed when Anahtar is opened from the Applications folder.";
+"cli.status_installed" = "The anahtar command is installed at %@.";
+"cli.status_not_installed" = "Install the anahtar command to use Anahtar from Terminal and scripts.";
+"cli.status_conflict" = "Another program already uses %@. Anahtar won't replace it.";
+"cli.installed" = "Installed. Open a new Terminal window and type anahtar.";
+"cli.installed_needs_path" = "Installed in %@. Add this line to your shell settings, then open a new Terminal window:";
+"cli.install_failed" = "Couldn't install the command. Try again.";
+"cli.removed" = "The anahtar command was removed.";
+"cli.remove_failed" = "Couldn't remove the command. Try again and enter your Mac password when asked.";
+"cli.card_title" = "Use Anahtar from Terminal";
+"cli.card_dismiss" = "Hide";

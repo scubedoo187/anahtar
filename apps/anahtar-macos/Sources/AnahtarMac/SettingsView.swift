@@ -10,6 +10,7 @@ struct AnahtarSettingsView: View {
     @State private var recorderError: String?
     @State private var appliedShortcutMessage: String?
     @AppStorage(AnahtarMenuBarContent.visibleKey) private var showMenuBarIcon = true
+    @ObservedObject private var commandLine = CommandLineToolModel.shared
 
     var body: some View {
         TabView {
@@ -90,6 +91,23 @@ struct AnahtarSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section(L10n.text("cli.section")) {
+                Text(commandLine.statusText)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                HStack {
+                    Button(L10n.text("cli.install")) { commandLine.install() }
+                        .disabled(commandLine.bundledCli == nil || commandLine.busy)
+                    Button(L10n.text("cli.uninstall")) { commandLine.uninstall() }
+                        .disabled(!commandLine.isInstalled || commandLine.busy)
+                    if commandLine.busy {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                CommandLineResultView(commandLine: commandLine)
+            }
+            .onAppear { commandLine.refresh() }
 
             Section(L10n.text("browser_signin.title")) {
                 Label(L10n.text("common.coming_soon"), systemImage: "clock")
@@ -251,6 +269,23 @@ private final class ShortcutRecorderTextField: NSTextField {
             coordinator?.cancelRecording?()
         } else {
             coordinator?.record?(event)
+        }
+    }
+}
+
+/// Install result message plus the PATH line to copy when the link went to ~/.local/bin.
+struct CommandLineResultView: View {
+    @ObservedObject var commandLine: CommandLineToolModel
+
+    var body: some View {
+        if let message = commandLine.message {
+            Text(message)
+                .font(.callout)
+        }
+        if let hint = commandLine.pathHint {
+            Text(hint)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
         }
     }
 }
