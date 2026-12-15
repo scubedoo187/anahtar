@@ -11,6 +11,8 @@ final class CommandLineToolModel: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var message: String?
     @Published private(set) var pathHint: String?
+    /// `anahtar unlock` session length, read from and written to the CLI config (plan S2).
+    @Published private(set) var sessionMinutes = 240
 
     let bundledCli = CliInstaller.bundledCli(in: Bundle.main.bundleURL)
     /// Test hook: link only into this directory (no admin prompt, no fallback).
@@ -36,6 +38,36 @@ final class CommandLineToolModel: ObservableObject {
 
     func refresh() {
         status = CliInstaller.status(linkDirs: linkDirs)
+    }
+
+    /// Picker choices in minutes; a value set from Terminal (say 90) stays selectable.
+    var sessionChoices: [Int] {
+        let presets = [60, 120, 240, 480, 720]
+        return presets.contains(sessionMinutes) ? presets : (presets + [sessionMinutes]).sorted()
+    }
+
+    func refreshSessionLength() {
+        guard let cli = bundledCli else { return }
+        Task.detached {
+            let output = Self.run(cli.path, ["config", "get", "session-ttl"], timeout: 5)
+            guard let minutes = output.flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else { return }
+            await MainActor.run { self.sessionMinutes = minutes }
+        }
+    }
+
+    func setSessionLength(minutes: Int) {
+        guard let cli = bundledCli, minutes != sessionMinutes else { return }
+        let previous = sessionMinutes
+        sessionMinutes = minutes
+        let length = minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
+        Task.detached {
+            let saved = Self.run(cli.path, ["config", "set", "session-ttl", length], timeout: 5) != nil
+            guard !saved else { return }
+            await MainActor.run {
+                self.sessionMinutes = previous
+                self.message = L10n.text("cli.session_length_failed")
+            }
+        }
     }
 
     func install() {

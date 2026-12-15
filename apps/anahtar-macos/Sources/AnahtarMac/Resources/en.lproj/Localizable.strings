@@ -299,6 +299,13 @@
 "cli.remove_failed" = "Couldn't remove the command. Try again and enter your Mac password when asked.";
 "cli.card_title" = "Use Anahtar from Terminal";
 "cli.card_dismiss" = "Hide";
+"cli.session_length" = "Command-line session length";
+"cli.session_length_note" = "How long the vault stays open for scripts after you run anahtar unlock in Terminal. Until then, scripts can read items without asking you. Run anahtar lock to end it sooner.";
+"cli.session_length_unavailable" = "You can change this when Anahtar is opened from the Applications folder.";
+"cli.session_length_failed" = "Couldn't save the session length. Try again.";
+"cli.session_one_hour" = "1 hour";
+"cli.session_hours" = "%d hours";
+"cli.session_minutes" = "%d minutes";
 /* Command-line access */
 "agent.section" = "Command Line";
 "agent.setting_toggle" = "Allow command-line requests";

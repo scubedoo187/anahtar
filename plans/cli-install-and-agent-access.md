@@ -96,3 +96,4 @@ User decision: add an unlocked CLI session (option 2, `ssh-agent` style) so `rea
 - Requests are served one at a time (10 s read timeout, 16 KiB); a peer with a different uid is closed without an answer. Reopen check is lazy (on each `read`); a failed reopen answers `locked` (exit 4) and ends the session.
 - `status` exit: 0 when either the session or the app can serve, else the app path's code; `--wait` applies to the app only when no session runs. JSON keeps `status` (app) and adds `session`.
 - Test-only env `ANAHTAR_SESSION_TTL_SECS_FOR_TESTS` overrides the session length in seconds.
+- App picker (Settings › General › Command Line, "Command-line session length", 1/2/4/8/12 h): reads `anahtar config get session-ttl` and writes `anahtar config set session-ttl <N>h` through the bundled CLI; a value set from Terminal that is not a preset (say 90m) is kept as an extra choice. Disabled with a note when there is no bundled CLI (debug run).

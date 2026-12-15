@@ -106,8 +106,28 @@ struct AnahtarSettingsView: View {
                     }
                 }
                 CommandLineResultView(commandLine: commandLine)
+
+                LabeledContent(L10n.text("cli.session_length")) {
+                    Picker(L10n.text("cli.session_length"), selection: Binding(
+                        get: { commandLine.sessionMinutes },
+                        set: { commandLine.setSessionLength(minutes: $0) }
+                    )) {
+                        ForEach(commandLine.sessionChoices, id: \.self) { minutes in
+                            Text(Self.sessionLengthLabel(minutes)).tag(minutes)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 160)
+                    .disabled(commandLine.bundledCli == nil)
+                }
+                Text(L10n.text(commandLine.bundledCli == nil ? "cli.session_length_unavailable" : "cli.session_length_note"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .onAppear { commandLine.refresh() }
+            .onAppear {
+                commandLine.refresh()
+                commandLine.refreshSessionLength()
+            }
 
             Section(L10n.text("agent.section")) {
                 Toggle(L10n.text("agent.setting_toggle"), isOn: Binding(
@@ -196,6 +216,13 @@ struct AnahtarSettingsView: View {
         .formStyle(.grouped)
         .padding(20)
         .frame(width: 560)
+    }
+
+    private static func sessionLengthLabel(_ minutes: Int) -> String {
+        if minutes == 60 { return L10n.text("cli.session_one_hour") }
+        return minutes % 60 == 0
+            ? L10n.format("cli.session_hours", minutes / 60)
+            : L10n.format("cli.session_minutes", minutes)
     }
 }
 
