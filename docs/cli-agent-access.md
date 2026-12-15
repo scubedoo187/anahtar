@@ -36,6 +36,23 @@ anahtar read anahtar://Web/GitHub/username
 
 `run` fetches each reference once, starts the command with the variables set, replaces every fetched value in its stdout and stderr with `<concealed by anahtar>` (`--no-mask` turns this off), and exits with the command's exit code. Add `--json` to get Anahtar's own errors as JSON.
 
+## Session without the app (`anahtar unlock`)
+
+When the app is closed, or for a long scripted task, you can unlock a vault for the command line:
+
+```bash
+anahtar unlock                     # asks for the master password once; default vault and key file from config
+anahtar unlock --vault ~/v.kdbx --ttl 90m
+anahtar status                     # shows the session (vault, time left) and the app
+anahtar lock                       # ends the session
+```
+
+While the session runs, `read` and `run` get values from it **without asking**: any program running as you can read any item from that vault until the session ends. Use it only when you accept that, and run `anahtar lock` when you are done. The session ends by itself after its length (default 4 hours; 15 minutes to 12 hours with `--ttl`, or set the default with `anahtar config set session-ttl 2h` or in **Settings > General > Command Line**). It also ends when the vault file can no longer be opened with the same password, and it picks up changes to the vault file automatically.
+
+`read` and `run` use the session when one is running and otherwise ask the app. `--via app` always asks the app; `--via session` never does and fails with exit code 4 when no session runs. References and exit codes are the same either way.
+
+The session keeps the master password and the opened vault only in memory, in a background `anahtar` process with a private socket (`~/Library/Application Support/anahtar/session.sock`, readable only by you; connections from other user accounts are refused).
+
 ## Exit codes
 
 | Code | Meaning | What an agent should do |
@@ -44,7 +61,7 @@ anahtar read anahtar://Web/GitHub/username
 | 1 | error | report it |
 | 2 | bad arguments or reference | fix the command |
 | 3 | Anahtar is not running | ask the user to open Anahtar |
-| 4 | vault is locked | ask the user to unlock, or retry with `--wait` |
+| 4 | vault is locked (or `--via session` with no session) | ask the user to unlock, or retry with `--wait` |
 | 5 | denied, or not answered in 2 minutes | do not retry on your own; ask the user |
 | 6 | item or field not found | check the reference |
 | 7 | more than one item matches | use `anahtar://<id>/<field>` from the listed ids |
@@ -57,6 +74,7 @@ anahtar read anahtar://Web/GitHub/username
 - Never write a fetched value to files, commit messages, or chat output.
 - Ask for the narrowest field you need, and ask once; repeated prompts annoy the user and a denial (5) is final for that task.
 - Start with `anahtar status` to give the user a clear message when the app is closed (3) or locked (4).
+- Never run `anahtar unlock` yourself; it is the user's decision to allow reads without approval.
 
 ## Limits
 

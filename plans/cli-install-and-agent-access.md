@@ -85,3 +85,14 @@ User decision: add an unlocked CLI session (option 2, `ssh-agent` style) so `rea
 | S6 | Resolution | Same reference rules as the app (folder/title, title-only, id; recycle bin only by id; `%2F`), implemented in Rust, with not-found / ambiguous / empty-field answers |
 | S7 | No approval | While a session is open any program running as the user can read any item without a prompt. This is the user's explicit choice; docs and the `unlock` output say so, and recommend `anahtar lock` when done |
 | S8 | Never written | The master password and decrypted vault are never written to disk, logs, or the socket except the requested field value |
+
+### Implementation notes (lane session, T13–T16)
+
+- Code: `crates/anahtar-cli/src/session.rs` (unlock, lock, session process, Rust port of `AgentSecretRef`/`AgentEntryResolver`), client side in `agent.rs` (`Client::choose`, `--via`, combined `status`). E2E: `scripts/session-e2e.sh` (temp HOME and sockets, copy of the public test vault, `expect` for the password).
+- The session socket lives next to `config.toml` (`BaseDirs::config_dir()/anahtar/session.sock`, lower-case `anahtar`, unlike the app's `Anahtar/agent.sock`).
+- Extra protocol op `lock` (session socket only): the session removes its socket, answers `{"ok":true}`, and exits. `unlock` uses it to replace a running session; the socket is removed only if it is still the same inode, so a replacing session is never unlinked by the old one.
+- `unlock` verifies the password itself, then starts the session, which opens the vault again (two KDF runs) and answers `status` before `unlock` returns.
+- The session process marks inherited file descriptors close-on-exec, so `x=$(anahtar unlock)`-style callers are not held open by it.
+- Requests are served one at a time (10 s read timeout, 16 KiB); a peer with a different uid is closed without an answer. Reopen check is lazy (on each `read`); a failed reopen answers `locked` (exit 4) and ends the session.
+- `status` exit: 0 when either the session or the app can serve, else the app path's code; `--wait` applies to the app only when no session runs. JSON keeps `status` (app) and adds `session`.
+- Test-only env `ANAHTAR_SESSION_TTL_SECS_FOR_TESTS` overrides the session length in seconds.

@@ -1,7 +1,7 @@
 use crate::agent;
 use crate::cli::{Cli, Command, GroupCommand};
 use crate::clipboard::copy_with_clear;
-use crate::config::{handle_config, load_config, validate_generator_length};
+use crate::config::{handle_config, load_config, parse_session_ttl, validate_generator_length};
 use crate::generator::generate_password;
 use crate::printing::{
     print_audit, print_detail, print_dry_run, print_entries, print_groups, print_totp,
@@ -11,6 +11,7 @@ use crate::prompts::{
     confirm_delete, confirm_group_delete, prompt_entry_password_with_confirmation, prompt_password,
 };
 use crate::selectors::{resolve_selector_id, selector_from_args};
+use crate::session;
 use crate::vault::{ensure_edit_has_change, preflight_output, resolve_vault};
 use crate::write_flow::{
     add_entry_in_place, add_group_in_place, delete_entry_in_place, delete_group_in_place,
@@ -351,27 +352,32 @@ pub fn run(cli: Cli) -> Result<()> {
                 print_totp(&code);
             }
         }
-        Command::Status { json, wait } => {
-            std::process::exit(agent::status(&agent::Client::from_env(), json, wait))
-        }
+        Command::Status { json, wait } => std::process::exit(agent::status(
+            &agent::Client::from_env(),
+            &agent::Client::session_from_env(),
+            json,
+            wait,
+        )),
         Command::Read {
+            via,
             reference,
             json,
             wait,
         } => std::process::exit(agent::read(
-            &agent::Client::from_env(),
+            &agent::Client::choose(via),
             &reference,
             json,
             wait,
         )),
         Command::Run {
+            via,
             env,
             json,
             wait,
             no_mask,
             command,
         } => std::process::exit(agent::run(
-            &agent::Client::from_env(),
+            &agent::Client::choose(via),
             agent::RunOptions {
                 env: &env,
                 command: &command,
@@ -380,6 +386,30 @@ pub fn run(cli: Cli) -> Result<()> {
                 no_mask,
             },
         )),
+        Command::Unlock {
+            vault,
+            key_file,
+            ttl,
+        } => {
+            let vault = resolve_vault(vault)?;
+            let key_file = resolve_key_file(key_file)?;
+            let minutes = match ttl {
+                Some(ttl) => parse_session_ttl(&ttl)?,
+                None => load_config()?.session_ttl_minutes,
+            };
+            let secs = std::env::var(session::TEST_TTL_ENV)
+                .ok()
+                .and_then(|secs| secs.parse().ok())
+                .unwrap_or(u64::from(minutes) * 60);
+            session::unlock(&vault, key_file, secs)?;
+        }
+        Command::Lock => session::lock()?,
+        Command::SessionServe {
+            vault,
+            key_file,
+            expires_at,
+            socket,
+        } => session::serve_main(vault, key_file, expires_at, &socket)?,
     }
     Ok(())
 }
