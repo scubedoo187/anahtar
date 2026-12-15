@@ -117,6 +117,7 @@ With Anahtar open and unlocked, a script or agent can ask for a value; Anahtar s
 anahtar status
 anahtar run --env GITHUB_TOKEN=anahtar://Web/GitHub/password -- gh repo list   # value masked in output
 anahtar read anahtar://Web/GitHub/username                                     # prints the value
+anahtar copy anahtar://Web/GitHub/password                                     # to the clipboard, cleared after 30 s
 ```
 
 References, exit codes, and agent guidance: [`docs/cli-agent-access.md`](docs/cli-agent-access.md). Turn it off in **Settings > General > Allow command-line requests**.

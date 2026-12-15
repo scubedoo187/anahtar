@@ -369,6 +369,20 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
             wait,
         )),
+        Command::Copy {
+            via,
+            reference,
+            clear_after,
+            json,
+            wait,
+        } => std::process::exit(agent::copy(
+            &agent::Client::choose(via),
+            &reference,
+            clear_after,
+            json,
+            wait,
+        )),
+        Command::ClipboardClear { after } => crate::clipboard::clear_from_stdin(after)?,
         Command::Run {
             via,
             env,

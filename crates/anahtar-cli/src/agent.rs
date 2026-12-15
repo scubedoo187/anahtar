@@ -337,6 +337,46 @@ pub fn read(client: &Client, reference: &str, json_output: bool, wait: Option<f6
     }
 }
 
+/// Like `read`, but the value goes to the clipboard; a detached helper clears it later.
+pub fn copy(
+    client: &Client,
+    reference: &str,
+    clear_after: Option<u64>,
+    json_output: bool,
+    wait: Option<f64>,
+) -> i32 {
+    let seconds = match crate::clipboard::clear_delay(clear_after) {
+        Ok(seconds) => seconds,
+        Err(error) => return Failure::new("usage", error.to_string()).report(json_output),
+    };
+    let response = match client.read(reference, "copy", wait) {
+        Ok(response) => response,
+        Err(failure) => return failure.report(json_output),
+    };
+    let value = response["value"].as_str().unwrap_or("");
+    if let Err(error) = crate::clipboard::copy_and_clear_later(value, seconds) {
+        return Failure::new("error", format!("could not use the clipboard: {error}"))
+            .report(json_output);
+    }
+    if json_output {
+        println!(
+            "{}",
+            json!({"ok": true, "entry_id": response["entry_id"], "field": response["field"], "clear_after": seconds})
+        );
+    } else if seconds == 0 {
+        println!(
+            "Copied {} to the clipboard.",
+            response["field"].as_str().unwrap_or("value")
+        );
+    } else {
+        println!(
+            "Copied {} to the clipboard; it clears in {seconds} seconds.",
+            response["field"].as_str().unwrap_or("value")
+        );
+    }
+    0
+}
+
 pub struct RunOptions<'a> {
     pub env: &'a [String],
     pub command: &'a [String],

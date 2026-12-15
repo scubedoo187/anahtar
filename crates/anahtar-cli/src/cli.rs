@@ -291,6 +291,28 @@ pub enum Command {
         #[arg(long, value_name = "SECS")]
         wait: Option<f64>,
     },
+    /// Copy one value to the clipboard without printing it (same sources as `read`); it is cleared after a delay.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Copy {
+        /// Use the app (asks for approval) or the `anahtar unlock` session. Default: the session when one runs, else the app.
+        #[arg(long, value_enum)]
+        via: Option<crate::agent::Via>,
+        /// anahtar://<folder>/<title>/<field> or anahtar://<id>/<field>
+        reference: String,
+        /// Clear the clipboard after SECS if it still holds the value (default: config clipboard-clear-after; 0 keeps it).
+        #[arg(long, value_name = "SECS")]
+        clear_after: Option<u64>,
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    #[command(hide = true)]
+    ClipboardClear {
+        #[arg(long)]
+        after: u64,
+    },
     /// Run a command with values from Anahtar in its environment; they are masked in its output.
     #[command(after_help = crate::agent::EXIT_CODES_HELP)]
     Run {

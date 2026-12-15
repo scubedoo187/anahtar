@@ -30,6 +30,10 @@ anahtar status --wait 60           # wait up to 60 s for you to unlock
 # Preferred: the value goes into the child's environment and is masked in its output
 anahtar run --env GITHUB_TOKEN=anahtar://Web/GitHub/password -- gh repo list
 
+# Put a value on the clipboard without printing it; cleared after 30 s (config clipboard-clear-after)
+anahtar copy anahtar://Web/GitHub/password
+anahtar copy anahtar://Web/GitHub/password --clear-after 0   # keep it
+
 # Only when a value must be printed (it appears on stdout)
 anahtar read anahtar://Web/GitHub/username
 ```
