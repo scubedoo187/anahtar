@@ -69,6 +69,10 @@
 "folders.rename_message" = "이 폴더의 새 이름을 입력하세요.";
 "folders.delete_title" = "폴더 삭제";
 "folders.delete_message" = "빈 폴더 ‘%@’을(를) 삭제할까요? 이 작업은 취소할 수 없습니다.";
+"folders.empty_bin" = "휴지통 비우기";
+"folders.empty_bin_title" = "휴지통 비우기";
+"folders.empty_bin_message" = "휴지통에 있는 항목 %d개를 영구 삭제할까요? 이 작업은 취소할 수 없습니다.";
+"folders.bin_emptied" = "휴지통을 비웠습니다.";
 
 "items.search_placeholder" = "저장된 항목 검색";
 "items.search" = "검색";
@@ -89,6 +93,9 @@
 "items.trash_title" = "항목을 휴지통으로 이동";
 "items.trash_message" = "이 항목을 휴지통으로 옮길까요? 나중에 다시 옮길 수 있습니다.";
 "items.moved_to_trash" = "항목을 휴지통으로 옮겼습니다.";
+"items.delete_permanently_title" = "영구 삭제";
+"items.delete_permanently_message" = "이 항목을 영구 삭제할까요? 이 작업은 취소할 수 없습니다.";
+"items.deleted_permanently" = "항목을 영구 삭제했습니다.";
 "items.select_title" = "항목 선택";
 "items.select_subtitle" = "세부 정보를 보려면 항목을 선택하세요.";
 
