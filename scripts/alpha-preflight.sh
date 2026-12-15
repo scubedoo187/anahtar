@@ -63,7 +63,7 @@ for source in \
   apps/anahtar-browser-extension/test/https-rp/public/app.js; do
   node --check "$source"
 done
-for script in apps/anahtar-browser-extension/scripts/*.sh apps/anahtar-macos/scripts/check-credential-provider-bundle.sh; do
+for script in apps/anahtar-browser-extension/scripts/*.sh apps/anahtar-macos/scripts/check-credential-provider-bundle.sh scripts/install.sh; do
   bash -n "$script"
 done
 prepared="$(mktemp -d)"

@@ -62,24 +62,31 @@ Requirements: macOS 13 or later on Apple silicon, Rust (stable, via `rustup`), a
 git clone git@github.com:scubedoo187/anahtar.git
 cd anahtar
 scripts/build-alpha.sh
-ditto dist/anahtar-closed-alpha-*-arm64/Anahtar.app /Applications/Anahtar.app
+scripts/install.sh
 open /Applications/Anahtar.app
 ```
 
-The alpha app is unsigned. If macOS blocks the first launch, allow it once in **System Settings > Privacy & Security** (only for a build you built or trust). To update, quit Anahtar and repeat the `build-alpha.sh` and `ditto` steps; settings and recent vaults are kept.
+`scripts/install.sh` copies the newest `dist/anahtar-closed-alpha-*/Anahtar.app` (or a path you pass) to `/Applications` and links the `anahtar` command (step 2). If Anahtar is running from `/Applications`, it asks before quitting it (`--yes` skips the question). Options: `--app-dir DIR` installs the app elsewhere, `--prefix DIR` links the command into `DIR`, `--no-cli` skips the command.
+
+The alpha app is unsigned. If macOS blocks the first launch, allow it once in **System Settings > Privacy & Security** (only for a build you built or trust). To update, run `scripts/build-alpha.sh` and `scripts/install.sh` again; settings and recent vaults are kept.
 
 ### 2. Install the `anahtar` command
 
+The app carries the command at `Anahtar.app/Contents/Helpers/anahtar`, so it updates with the app. Link it with either:
+
+- **The app:** **Settings > General > Command Line > Install** (the unlock screen also offers it until it is installed), or
+- **The script:** `scripts/install.sh` does it after copying the app.
+
+Both create a symlink named `anahtar` in `/usr/local/bin`. If that folder is not writable, you are asked once for your administrator password; if you decline, the link goes to `~/.local/bin` and you are shown the one line to add to your shell settings. Neither touches your shell files, and an `anahtar` that belongs to another program is never replaced. **Uninstall** in Settings removes only the Anahtar link.
+
 ```bash
-cargo install --path crates/anahtar-cli
 anahtar --version
 ```
 
-This puts `anahtar` in `~/.cargo/bin`, which `rustup` adds to `PATH`. If your shell says `command not found`, add it and open a new terminal:
+Developer route (builds the CLI from source into `~/.cargo/bin`, which `rustup` adds to `PATH`):
 
 ```bash
-echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.zshrc   # zsh (macOS default)
-fish_add_path ~/.cargo/bin                                # fish
+cargo install --path crates/anahtar-cli
 ```
 
 Optional shell completions (zsh example):
@@ -104,9 +111,11 @@ The path is stored as an absolute path in `~/Library/Application Support/anahtar
 
 ### Uninstall
 
+Use **Settings > General > Command Line > Uninstall** first to remove the command link, then:
+
 ```bash
-cargo uninstall anahtar-cli
 rm -rf /Applications/Anahtar.app
+cargo uninstall anahtar-cli                      # only if you used the developer route
 rm -rf ~/Library/Application\ Support/anahtar   # CLI config (vault files are not touched)
 ```
 
