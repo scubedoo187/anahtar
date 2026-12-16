@@ -160,7 +160,7 @@ pub struct VaultInfo {
     pub version: KdbxVersion,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum EntrySelector {
     Id(String),
     Title(String),
@@ -169,7 +169,7 @@ pub enum EntrySelector {
     Auto(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntrySummary {
     pub id: String,
     pub group_path: String,
@@ -178,7 +178,7 @@ pub struct EntrySummary {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupSummary {
     pub id: String,
     pub path: String,
@@ -195,7 +195,7 @@ pub struct CreatedVaultSummary {
     pub passkeys: Vec<PasskeyMetadata>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryDetail {
     pub id: String,
     pub group_path: String,
@@ -210,14 +210,14 @@ pub struct EntryDetail {
     pub custom_fields: Vec<CustomField>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomField {
     pub key: String,
     pub value: String,
     pub protected: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditFinding {
     pub kind: String,
     pub entry_id: String,
@@ -226,12 +226,12 @@ pub struct AuditFinding {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditReport {
     pub findings: Vec<AuditFinding>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotpCode {
     pub code: String,
     pub valid_for_seconds: u64,

@@ -127,6 +127,7 @@ Without the app, open a time-limited command-line session instead (no approval p
 ```bash
 anahtar unlock                     # asks the master password once; default 4 hours
 anahtar read anahtar://Web/GitHub/username
+anahtar list                       # list, search, show, totp, group list, audit, copy-* use it too
 anahtar lock                       # end it early
 anahtar config set session-ttl 8h  # or Settings > General > Command Line (1-12 hours)
 ```

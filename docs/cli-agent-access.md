@@ -42,7 +42,7 @@ anahtar read anahtar://Web/GitHub/username
 
 ## Session without the app (`anahtar unlock`)
 
-When the app is closed, or for a long scripted task, you can unlock a vault for the command line:
+When the app is closed, or for a long scripted task, you can unlock a vault for the command line. While the session is open, `read`, `copy`, `run` and the read-only vault commands for that vault (`list`, `search`, `show`, `totp`, `group list`, `audit`, `copy-password`, `copy-username`, `copy-url`) use it instead of asking for the master password; commands that write the vault still ask.
 
 ```bash
 anahtar unlock                     # asks for the master password once; default vault and key file from config

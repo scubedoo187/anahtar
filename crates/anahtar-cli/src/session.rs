@@ -4,8 +4,9 @@
 
 use crate::agent::{failure_json, FIELDS};
 use anahtar_core::{
-    list_entries, list_groups, open_database_with_credentials, recycle_bin_group_id,
-    show_entry_by_selector, totp_code_by_selector, EntrySelector, VaultCredentials,
+    audit_database, list_entries, list_groups, open_database_with_credentials,
+    recycle_bin_group_id, search_entries, show_entry_by_selector, totp_code_by_selector,
+    EntrySelector, VaultCredentials,
 };
 use anyhow::{Context, Result};
 use keepass::Database;
@@ -148,8 +149,36 @@ fn request(socket: &Path, request: &Value) -> std::io::Result<Value> {
     stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
     writeln!(stream, "{request}")?;
     let mut line = String::new();
-    BufReader::new(stream.take(1 << 20)).read_line(&mut line)?;
+    BufReader::new(stream.take(64 << 20)).read_line(&mut line)?;
     serde_json::from_str(&line).map_err(std::io::Error::other)
+}
+
+/// The read-only vault commands (list, search, show, groups, audit, totp) ask the session
+/// first. None when no session is open for this vault: the caller asks for the password.
+pub fn query<T: serde::de::DeserializeOwned>(vault: &Path, query: Value) -> Result<Option<T>> {
+    let Ok(vault) = vault.canonicalize() else {
+        return Ok(None);
+    };
+    let mut query = query;
+    query["v"] = json!(1);
+    query["op"] = json!("query");
+    query["vault"] = json!(vault);
+    let Ok(response) = request(&socket_path(), &query) else {
+        return Ok(None);
+    };
+    if response["ok"] == true {
+        return Ok(Some(serde_json::from_value(response["result"].clone())?));
+    }
+    match response["error"]["kind"].as_str() {
+        // Another vault's session, or a session started by an older anahtar.
+        Some("wrong_vault" | "bad_request") => Ok(None),
+        _ => anyhow::bail!(
+            "{}",
+            response["error"]["message"]
+                .as_str()
+                .unwrap_or("session error")
+        ),
+    }
 }
 
 fn vault_name(vault: &Path) -> String {
@@ -209,6 +238,16 @@ pub fn serve_main(
     serve(socket, &mut session)
 }
 
+fn reopen_failed() -> (Value, bool) {
+    (
+        failure_json(
+            "locked",
+            "The vault could not be reopened, so the session ended. Run `anahtar unlock`.",
+        ),
+        true,
+    )
+}
+
 struct Session {
     vault: PathBuf,
     credentials: Credentials,
@@ -260,17 +299,54 @@ impl Session {
             Some("lock") => (json!({"v": 1, "ok": true}), true),
             Some("read") => {
                 if self.refresh().is_err() {
-                    return (
-                        failure_json(
-                            "locked",
-                            "The vault could not be reopened, so the session ended. Run `anahtar unlock`.",
-                        ),
-                        true,
-                    );
+                    return reopen_failed();
                 }
                 (self.read(request["ref"].as_str().unwrap_or("")), false)
             }
+            Some("query") => {
+                if request["vault"].as_str().map(Path::new) != Some(self.vault.as_path()) {
+                    return (
+                        failure_json("wrong_vault", "The session is for another vault."),
+                        false,
+                    );
+                }
+                if self.refresh().is_err() {
+                    return reopen_failed();
+                }
+                (self.query(request), false)
+            }
             _ => (failure_json("bad_request", "Unknown operation."), false),
+        }
+    }
+
+    fn query(&self, request: &Value) -> Value {
+        let selector = || {
+            serde_json::from_value::<EntrySelector>(request["selector"].clone())
+                .map_err(|error| error.to_string())
+        };
+        let result = match request["query"].as_str() {
+            Some("list") => Ok(json!(list_entries(&self.db))),
+            Some("search") => Ok(json!(search_entries(
+                &self.db,
+                request["q"].as_str().unwrap_or("")
+            ))),
+            Some("groups") => Ok(json!(list_groups(&self.db))),
+            Some("audit") => Ok(json!(audit_database(&self.db))),
+            Some("show") => selector().and_then(|selector| {
+                show_entry_by_selector(&self.db, &selector, request["reveal"] == true)
+                    .map(|detail| json!(detail))
+                    .map_err(|error| error.to_string())
+            }),
+            Some("totp") => selector().and_then(|selector| {
+                totp_code_by_selector(&self.db, &selector)
+                    .map(|code| json!(code))
+                    .map_err(|error| error.to_string())
+            }),
+            _ => return failure_json("bad_request", "Unknown query."),
+        };
+        match result {
+            Ok(result) => json!({"v": 1, "ok": true, "result": result}),
+            Err(message) => failure_json("error", &message),
         }
     }
 
@@ -764,6 +840,49 @@ mod tests {
             expires_at,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn query_serves_the_read_only_commands_for_its_vault_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, id) = test_vault(dir.path());
+        let mut session = session(vault.clone(), 4_000_000_000);
+        let query = |session: &mut Session, query: Value| {
+            let mut request = query;
+            request["op"] = json!("query");
+            request["vault"] = json!(vault);
+            session.handle(&request).0
+        };
+        let list = query(&mut session, json!({"query": "list"}));
+        let titles: Vec<_> = list["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["title"].as_str().unwrap())
+            .collect();
+        assert!(titles.contains(&"GitHub") && titles.contains(&"Empty"));
+        let selector = json!(EntrySelector::Id(id.clone()));
+        let hidden = query(&mut session, json!({"query": "show", "selector": selector}));
+        assert_eq!(hidden["result"]["title"], "GitHub");
+        assert!(hidden["result"].get("password").is_none());
+        let shown = query(
+            &mut session,
+            json!({"query": "show", "selector": selector, "reveal": true}),
+        );
+        assert_eq!(shown["result"]["password"], "gh-pass");
+        let missing = json!(EntrySelector::Title("Nope".into()));
+        assert_eq!(
+            query(&mut session, json!({"query": "show", "selector": missing}))["error"]["kind"],
+            "error"
+        );
+        assert_eq!(
+            query(&mut session, json!({"query": "rm"}))["error"]["kind"],
+            "bad_request"
+        );
+        let other = session
+            .handle(&json!({"op": "query", "query": "list", "vault": "/elsewhere.kdbx"}))
+            .0;
+        assert_eq!(other["error"]["kind"], "wrong_vault");
     }
 
     #[test]

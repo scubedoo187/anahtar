@@ -28,6 +28,7 @@ use anahtar_core::{
 };
 use anyhow::Result;
 use clap::CommandFactory;
+use serde_json::json;
 use std::path::PathBuf;
 
 pub fn run(cli: Cli) -> Result<()> {
@@ -43,8 +44,9 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
-            let entries = AnahtarService::list(vault, &credentials)?;
+            let entries = from_session_or(&vault, json!({"query": "list"}), key_file, |c| {
+                AnahtarService::list(&vault, &c)
+            })?;
             print_entries(&entries, json)?;
         }
         Command::Search {
@@ -54,8 +56,12 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
-            let entries = AnahtarService::search(vault, &credentials, &query)?;
+            let entries = from_session_or(
+                &vault,
+                json!({"query": "search", "q": query}),
+                key_file,
+                |c| AnahtarService::search(&vault, &c, &query),
+            )?;
             print_entries(&entries, json)?;
         }
         Command::Show {
@@ -66,9 +72,13 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
             let selector = selector_from_args(selector)?;
-            let detail = AnahtarService::show(vault, &credentials, &selector, reveal_password)?;
+            let detail = from_session_or(
+                &vault,
+                json!({"query": "show", "selector": selector, "reveal": reveal_password}),
+                key_file,
+                |c| AnahtarService::show(&vault, &c, &selector, reveal_password),
+            )?;
             print_detail(&detail, json)?;
         }
         Command::Upgrade {
@@ -286,8 +296,9 @@ pub fn run(cli: Cli) -> Result<()> {
             json,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
-            let report = AnahtarService::audit(vault, &credentials)?;
+            let report = from_session_or(&vault, json!({"query": "audit"}), key_file, |c| {
+                AnahtarService::audit(&vault, &c)
+            })?;
             print_audit(&report, json)?;
         }
         Command::CopyPassword {
@@ -343,9 +354,13 @@ pub fn run(cli: Cli) -> Result<()> {
             clear_after,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
             let selector = selector_from_args(selector)?;
-            let code = AnahtarService::totp(vault, &credentials, &selector)?;
+            let code = from_session_or(
+                &vault,
+                json!({"query": "totp", "selector": selector}),
+                key_file,
+                |c| AnahtarService::totp(&vault, &c, &selector),
+            )?;
             if copy {
                 copy_with_clear(&code.code, clear_after)?;
             } else {
@@ -428,6 +443,20 @@ pub fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
+/// Read-only commands use the `anahtar unlock` session for this vault when one is open,
+/// so they do not ask for the master password again.
+fn from_session_or<T: serde::de::DeserializeOwned>(
+    vault: &std::path::Path,
+    query: serde_json::Value,
+    key_file: Option<PathBuf>,
+    open: impl FnOnce(VaultCredentials) -> anahtar_core::Result<T>,
+) -> Result<T> {
+    if let Some(result) = session::query(vault, query)? {
+        return Ok(result);
+    }
+    Ok(open(prompt_credentials(key_file)?)?)
+}
+
 fn prompt_credentials(cli_key_file: Option<PathBuf>) -> Result<VaultCredentials> {
     let key_file = resolve_key_file(cli_key_file)?;
     let password = prompt_password()?;
@@ -459,8 +488,9 @@ fn handle_group(command: GroupCommand) -> Result<()> {
             json,
         } => {
             let vault = resolve_vault(vault)?;
-            let credentials = prompt_credentials(key_file)?;
-            let groups = AnahtarService::groups(vault, &credentials)?;
+            let groups = from_session_or(&vault, json!({"query": "groups"}), key_file, |c| {
+                AnahtarService::groups(&vault, &c)
+            })?;
             print_groups(&groups, json)?;
         }
         GroupCommand::Add {
@@ -618,9 +648,13 @@ fn secret_field(
     field: SecretField,
 ) -> Result<String> {
     let vault = resolve_vault(vault)?;
-    let credentials = prompt_credentials(key_file)?;
-    let db = open_database_with_credentials(vault, &credentials)?;
-    let detail = show_entry_by_selector(&db, selector, matches!(field, SecretField::Password))?;
+    let reveal = matches!(field, SecretField::Password);
+    let detail = from_session_or(
+        &vault,
+        json!({"query": "show", "selector": selector, "reveal": reveal}),
+        key_file,
+        |c| AnahtarService::show(&vault, &c, selector, reveal),
+    )?;
     match field {
         SecretField::Password => detail.password,
         SecretField::Username => detail.username,
