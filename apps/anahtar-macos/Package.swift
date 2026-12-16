@@ -65,9 +65,17 @@ let package = Package(
             name: "AnahtarKeymap",
             path: "Sources/AnahtarKeymap"
         ),
+        .target(
+            name: "AnahtarCliInstaller",
+            path: "Sources/AnahtarCliInstaller"
+        ),
+        .target(
+            name: "AnahtarAgentIpc",
+            path: "Sources/AnahtarAgentIpc"
+        ),
         .executableTarget(
             name: "AnahtarMac",
-            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator", "AnahtarKeymap"],
+            dependencies: ["AnahtarPasskeyXpcProtocol", "AnahtarPasskeyIpcTransport", "AnahtarPasskeyApprovalLifecycle", "AnahtarGlobalShortcut", "AnahtarIdleLock", "AnahtarDiagnostics", "AnahtarEntryDestination", "AnahtarPasswordGenerator", "AnahtarKeymap", "AnahtarCliInstaller", "AnahtarAgentIpc"],
             path: "Sources/AnahtarMac",
             resources: [.process("Resources")],
             swiftSettings: browserPreviewSwiftSettings,
@@ -124,6 +132,16 @@ let package = Package(
             name: "AnahtarKeymapHarness",
             dependencies: ["AnahtarKeymap"],
             path: "Tests/AnahtarKeymapHarness"
+        ),
+        .executableTarget(
+            name: "AnahtarCliInstallerHarness",
+            dependencies: ["AnahtarCliInstaller"],
+            path: "Tests/AnahtarCliInstallerHarness"
+        ),
+        .executableTarget(
+            name: "AnahtarAgentIpcHarness",
+            dependencies: ["AnahtarAgentIpc"],
+            path: "Tests/AnahtarAgentIpcHarness"
         )
     ]
 )

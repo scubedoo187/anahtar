@@ -156,6 +156,16 @@ struct EntryIdFfiRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct VaultWriteFfiRequest {
+    path: String,
+    password: String,
+    key_file: Option<String>,
+    backup_dir: Option<String>,
+    #[serde(default)]
+    no_backup: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct GroupFfiRequest {
     path: String,
     password: String,
@@ -426,6 +436,20 @@ pub extern "C" fn anahtar_trash_entry_json(request_json: *const c_char) -> *mut 
             &request.path,
             &credentials,
             &request.entry_id,
+            write_mode(request.backup_dir, request.no_backup),
+        )
+        .and_then(required_report)
+        .map_err(|error| ffi_error("write_failed", error))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn anahtar_empty_recycle_bin_json(request_json: *const c_char) -> *mut c_char {
+    request_response(request_json, |request: VaultWriteFfiRequest| {
+        let credentials = credentials(&request.password, request.key_file.as_deref());
+        AnahtarService::empty_recycle_bin(
+            &request.path,
+            &credentials,
             write_mode(request.backup_dir, request.no_backup),
         )
         .and_then(required_report)
@@ -916,6 +940,58 @@ mod tests {
         let bin = groups.iter().find(|group| group["id"] == bin_id).unwrap();
         assert_eq!(bin["name"], "Recycle Bin");
         assert_eq!(bin["entry_count"], 2);
+    }
+
+    #[test]
+    fn empty_recycle_bin_deletes_only_bin_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("empty-bin.kdbx");
+        std::fs::copy(test_vault_path(), &source).unwrap();
+        let path = source.display();
+        let unlock = format!(r#"{{"path":"{path}","password":"testpass","key_file":null}}"#);
+        let write = format!(
+            r#"{{"path":"{path}","password":"testpass","key_file":null,"backup_dir":null,"no_backup":true}}"#
+        );
+
+        let no_bin = call(anahtar_empty_recycle_bin_json, write.clone());
+        assert_eq!(no_bin["ok"], false, "{no_bin}");
+
+        let before = call(anahtar_unlock_snapshot_json, unlock.clone());
+        let entries = before["data"]["entries"].as_array().unwrap();
+        let trashed_id = entries[0]["id"].as_str().unwrap();
+        let kept_id = entries[1]["id"].as_str().unwrap();
+        let trashed = call(
+            anahtar_trash_entry_json,
+            format!(
+                r#"{{"path":"{path}","password":"testpass","key_file":null,"entry_id":"{trashed_id}","backup_dir":null,"no_backup":true}}"#
+            ),
+        );
+        assert_eq!(trashed["ok"], true, "{trashed}");
+
+        let emptied = call(anahtar_empty_recycle_bin_json, write.clone());
+        assert_eq!(emptied["ok"], true, "{emptied}");
+        assert_eq!(emptied["data"]["operation"], "empty_recycle_bin");
+        assert_eq!(
+            emptied["data"]["output_entry_count"].as_u64().unwrap() + 1,
+            emptied["data"]["input_entry_count"].as_u64().unwrap()
+        );
+
+        let after = call(anahtar_unlock_snapshot_json, unlock);
+        let ids: Vec<&str> = after["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert!(!ids.contains(&trashed_id));
+        assert!(ids.contains(&kept_id));
+        assert!(
+            after["data"]["recycle_bin_group_id"].is_string(),
+            "bin is kept"
+        );
+
+        let again = call(anahtar_empty_recycle_bin_json, write);
+        assert_eq!(again["ok"], false, "empty bin is an error, not a write");
     }
 
     fn call(

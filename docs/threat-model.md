@@ -69,6 +69,20 @@ The app generates a fresh 256-bit IPC session token for each unlock, writes its 
 
 A production XPC boundary needs a launchd-managed broker: anonymous `NSXPCListenerEndpoint` objects may only be transferred through an existing XPC connection and cannot be serialized into the session descriptor. A broker can retain the app's endpoint, authenticate signed clients with a code-signing requirement, and forward requests without receiving vault credentials. This still cannot prove which process invoked the genuine native host; explicit approval and clear RP/origin/entry presentation remain required defenses against same-user malware.
 
+## Command-line and agent requests
+
+`anahtar status`, `read`, and `run` talk to the running app over a Unix domain socket in `~/Library/Application Support/Anahtar/` (directory 0700, socket 0600). The socket exists only while a vault is unlocked and the setting **Allow command-line requests** is on; it is removed on lock, auto-lock, setting off, and quit. Requests are bounded (16 KiB, one per connection, 30 s to send). The CLI never handles the master password or key file.
+
+Every value request needs approval in the app, including references that match no item, several items, or an empty field; not-found, ambiguous (with candidate ids and folders), and empty-field answers are sent only after approval, so an unapproved caller cannot probe which items or fields exist. The prompt shows the requesting process chain (peer pid from `LOCAL_PEERPID`, up to four ancestors), the item, folder, and field. Only one prompt can be open; others get `busy`. Unanswered prompts are denied after 120 seconds. The default button is not Return, so typing in another app while Anahtar comes forward cannot approve. "Allow for 10 Minutes" is keyed by item, field, and the nearest non-shell requesting program, and every grant is cleared on lock.
+
+Residual risks: any same-user process can connect and ask, so the prompt is the defense; approved values cross the socket in plain text within the user's account (the clipboard has the same trust level); `read` prints the value to stdout, so agents are told to prefer `run`, which injects values into a child's environment and masks them in its output (masking is best effort and does not cover values the child transforms or writes elsewhere). The unsigned alpha cannot verify the caller's code signature.
+
+## Command-line session (`anahtar unlock`)
+
+`anahtar unlock` asks for the master password on the terminal, verifies it, and passes it over a pipe (never argv or the environment) to a detached session process that keeps the credentials (zeroized on exit) and the opened vault in memory. The process serves `status`, `read`, and the read-only vault queries behind `list`, `search`, `show`, `totp`, `group list`, and `audit` (only for its own vault path) on `~/Library/Application Support/anahtar/session.sock` (directory 0700, socket 0600), rejects peers with another uid (`getpeereid`), and exits at an absolute expiry (default 4 hours, 15 minutes to 12 hours, `session_ttl_minutes`), on `anahtar lock`, on SIGTERM/SIGINT, or when the vault can no longer be opened; it removes its socket on exit and reopens the vault when the file changes.
+
+Unlike the app path, a session does **not** ask for approval: while it is open, any process running as the user can read any item in that vault, including whether items exist. This is an explicit user choice for unattended agent work. Mitigations are the expiry, `anahtar lock`, the warning printed by `unlock`, and agent guidance that agents must never run `unlock` themselves. The session holds secrets in process memory, which an attacker able to read the user's process memory could extract (out of scope above).
+
 ## Public repo hygiene
 
 Do not commit real `.kdbx`, `.kdb`, `.key`, or `.keyx` files. Do not commit private vault paths, screenshots, copied secrets, or generated output containing real credentials.

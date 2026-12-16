@@ -58,6 +58,9 @@ private func anahtar_rename_group_json(_ request: UnsafePointer<CChar>) -> Unsaf
 @_silgen_name("anahtar_delete_group_json")
 private func anahtar_delete_group_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("anahtar_empty_recycle_bin_json")
+private func anahtar_empty_recycle_bin_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("anahtar_trash_entry_json")
 private func anahtar_trash_entry_json(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
@@ -182,6 +185,14 @@ struct EntryIdFfiRequest: Codable {
     let password: String
     let key_file: String?
     let entry_id: String
+    let backup_dir: String?
+    let no_backup: Bool
+}
+
+struct VaultWriteFfiRequest: Codable {
+    let path: String
+    let password: String
+    let key_file: String?
     let backup_dir: String?
     let no_backup: Bool
 }
@@ -450,6 +461,10 @@ final class BackendBridge: @unchecked Sendable {
 
     func trashEntry(_ request: EntryIdFfiRequest) throws -> WriteReport {
         try call(request, anahtar_trash_entry_json)
+    }
+
+    func emptyRecycleBin(_ request: VaultWriteFfiRequest) throws -> WriteReport {
+        try call(request, anahtar_empty_recycle_bin_json)
     }
 
     func moveEntry(_ request: MoveEntryFfiRequest) throws -> WriteReport {

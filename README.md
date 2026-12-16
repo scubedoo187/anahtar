@@ -52,6 +52,98 @@ See `docs/threat-model.md` for the detailed threat model.
 - Existing output files are protected unless `--force` is passed.
 - `input == output` is rejected for write commands.
 
+## Installation
+
+Requirements: macOS 13 or later on Apple silicon, Rust (stable, via `rustup`), and Xcode Command Line Tools (`xcode-select --install`).
+
+### 1. Install the app
+
+```bash
+git clone git@github.com:scubedoo187/anahtar.git
+cd anahtar
+scripts/build-alpha.sh
+scripts/install.sh
+open /Applications/Anahtar.app
+```
+
+`scripts/install.sh` copies the newest `dist/anahtar-closed-alpha-*/Anahtar.app` (or a path you pass) to `/Applications` and links the `anahtar` command (step 2). If Anahtar is running from `/Applications`, it asks before quitting it (`--yes` skips the question). Options: `--app-dir DIR` installs the app elsewhere, `--prefix DIR` links the command into `DIR`, `--no-cli` skips the command.
+
+The alpha app is unsigned. If macOS blocks the first launch, allow it once in **System Settings > Privacy & Security** (only for a build you built or trust). To update, run `scripts/build-alpha.sh` and `scripts/install.sh` again; settings and recent vaults are kept.
+
+### 2. Install the `anahtar` command
+
+The app carries the command at `Anahtar.app/Contents/Helpers/anahtar`, so it updates with the app. Link it with either:
+
+- **The app:** **Settings > General > Command Line > Install** (the unlock screen also offers it until it is installed), or
+- **The script:** `scripts/install.sh` does it after copying the app.
+
+Both create a symlink named `anahtar` in `/usr/local/bin`. If that folder is not writable, you are asked once for your administrator password; if you decline, the link goes to `~/.local/bin` and you are shown the one line to add to your shell settings. Neither touches your shell files, and an `anahtar` that belongs to another program is never replaced. **Uninstall** in Settings removes only the Anahtar link.
+
+```bash
+anahtar --version
+```
+
+Developer route (builds the CLI from source into `~/.cargo/bin`, which `rustup` adds to `PATH`):
+
+```bash
+cargo install --path crates/anahtar-cli
+```
+
+Optional shell completions (zsh example):
+
+```bash
+mkdir -p ~/.zfunc && anahtar completions zsh > ~/.zfunc/_anahtar
+# add once to ~/.zshrc, before compinit:  fpath=(~/.zfunc $fpath)
+```
+
+### 3. Set a default vault
+
+So that commands work without `--vault`:
+
+```bash
+anahtar config set vault ~/path/to/vault.kdbx
+anahtar config set key-file ~/path/to/vault.keyx   # only if your vault uses a key file
+anahtar config show
+anahtar list                                       # uses the default vault
+```
+
+The path is stored as an absolute path in `~/Library/Application Support/anahtar/config.toml`, so it works from any directory. `--vault <path>` on any command still overrides it. See [Config and default vault](#config-and-default-vault) for all settings.
+
+### 4. Let scripts and AI agents use a password (optional)
+
+With Anahtar open and unlocked, a script or agent can ask for a value; Anahtar shows who is asking and waits for your approval.
+
+```bash
+anahtar status
+anahtar run --env GITHUB_TOKEN=anahtar://Web/GitHub/password -- gh repo list   # value masked in output
+anahtar read anahtar://Web/GitHub/username                                     # prints the value
+anahtar copy anahtar://Web/GitHub/password                                     # to the clipboard, cleared after 30 s
+```
+
+References, exit codes, and agent guidance: [`docs/cli-agent-access.md`](docs/cli-agent-access.md). Turn it off in **Settings > General > Allow command-line requests**.
+
+Without the app, open a time-limited command-line session instead (no approval prompts while it is open):
+
+```bash
+anahtar unlock                     # asks the master password once; default 4 hours
+anahtar read anahtar://Web/GitHub/username
+anahtar list                       # list, search, show, totp, group list, audit, copy-* use it too
+anahtar lock                       # end it early
+anahtar config set session-ttl 8h  # or Settings > General > Command Line (1-12 hours)
+```
+
+While a session is open, any program running as you can read items from that vault without asking. Lock it when you are done.
+
+### Uninstall
+
+Use **Settings > General > Command Line > Uninstall** first to remove the command link, then:
+
+```bash
+rm -rf /Applications/Anahtar.app
+cargo uninstall anahtar-cli                      # only if you used the developer route
+rm -rf ~/Library/Application\ Support/anahtar   # CLI config (vault files are not touched)
+```
+
 ## Build, test, and install
 
 ```bash

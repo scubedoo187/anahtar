@@ -18,7 +18,10 @@ use anahtar_core::{
     InPlaceOptions, PasskeyAssertionRequest, PasskeyAssertionResponse, PasskeyCreateRequest,
     PasskeyMetadata, Result, SaveAsOptions, TotpCode, VaultCredentials, VaultInfo, WriteReport,
 };
-use anahtar_core::{recycle_bin_group_id, trash_entry_save_as_with_credentials};
+use anahtar_core::{
+    empty_recycle_bin_save_as_with_credentials, recycle_bin_group_id,
+    trash_entry_save_as_with_credentials,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -432,6 +435,36 @@ impl AnahtarService {
                             force: false,
                         },
                         entry_id,
+                    )
+                })
+                .map(Some)
+            }
+        }
+    }
+
+    pub fn empty_recycle_bin(
+        path: impl AsRef<Path>,
+        credentials: &VaultCredentials,
+        mode: WriteMode,
+    ) -> Result<Option<WriteReport>> {
+        let input_path = path.as_ref();
+        match mode {
+            WriteMode::DryRun => Ok(None),
+            WriteMode::SaveAs { output_path, force } => empty_recycle_bin_save_as_with_credentials(
+                input_path,
+                credentials,
+                SaveAsOptions { output_path, force },
+            )
+            .map(Some),
+            mode @ (WriteMode::InPlace { .. } | WriteMode::InPlaceNoBackup) => {
+                write_in_place(credentials, input_path, mode, |input, output| {
+                    empty_recycle_bin_save_as_with_credentials(
+                        input,
+                        credentials,
+                        SaveAsOptions {
+                            output_path: output.to_path_buf(),
+                            force: false,
+                        },
                     )
                 })
                 .map(Some)

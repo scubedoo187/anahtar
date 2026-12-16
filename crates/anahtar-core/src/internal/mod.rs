@@ -77,6 +77,8 @@ pub enum AnahtarError {
     TotpUnavailable(String),
     #[error("group not found: {0}")]
     GroupNotFound(String),
+    #[error("recycle bin is empty")]
+    RecycleBinEmpty,
     #[error("invalid group path: {0}")]
     InvalidGroupPath(String),
     #[error("invalid password generator options: {0}")]
@@ -158,7 +160,7 @@ pub struct VaultInfo {
     pub version: KdbxVersion,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum EntrySelector {
     Id(String),
     Title(String),
@@ -167,7 +169,7 @@ pub enum EntrySelector {
     Auto(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntrySummary {
     pub id: String,
     pub group_path: String,
@@ -176,7 +178,7 @@ pub struct EntrySummary {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupSummary {
     pub id: String,
     pub path: String,
@@ -193,7 +195,7 @@ pub struct CreatedVaultSummary {
     pub passkeys: Vec<PasskeyMetadata>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryDetail {
     pub id: String,
     pub group_path: String,
@@ -208,14 +210,14 @@ pub struct EntryDetail {
     pub custom_fields: Vec<CustomField>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomField {
     pub key: String,
     pub value: String,
     pub protected: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditFinding {
     pub kind: String,
     pub entry_id: String,
@@ -224,12 +226,12 @@ pub struct AuditFinding {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditReport {
     pub findings: Vec<AuditFinding>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotpCode {
     pub code: String,
     pub valid_for_seconds: u64,
@@ -345,6 +347,7 @@ pub enum WriteOperation {
     GroupRename,
     GroupDelete,
     MoveEntry,
+    EmptyRecycleBin,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1490,6 +1493,72 @@ pub fn trash_entry_save_as_with_credentials(
     ))
 }
 
+/// Permanently deletes every entry and subfolder in the recycle bin, keeping the bin itself.
+/// Errors with `GroupNotFound` when the vault has no bin and `RecycleBinEmpty` when there is
+/// nothing to delete, so callers never write (and back up) an unchanged vault.
+pub fn empty_recycle_bin_save_as_with_credentials(
+    input: impl AsRef<Path>,
+    credentials: &VaultCredentials,
+    options: SaveAsOptions,
+) -> Result<WriteReport> {
+    let input = input.as_ref();
+    ensure_input_output_distinct(input, &options.output_path)?;
+    let mut db = open_database_with_credentials(input, credentials)?;
+    let input_version = database_version(&db);
+    let input_group_count = count_groups(&db);
+    let input_entry_count = db.iter_all_entries().count();
+    let bin = db
+        .recycle_bin()
+        .ok_or_else(|| AnahtarError::GroupNotFound(RECYCLE_BIN_NAME.to_string()))?;
+    let bin_id = bin.id();
+    let entry_ids: Vec<_> = bin.entries().map(|entry| entry.id()).collect();
+    let group_ids: Vec<_> = bin.groups().map(|group| group.id()).collect();
+    let removed_groups = count_groups_in(bin) - 1;
+    let removed_entries = db
+        .iter_all_entries()
+        .filter(|entry| is_in_recycle_bin(&db, entry))
+        .count();
+    if removed_entries == 0 && removed_groups == 0 {
+        return Err(AnahtarError::RecycleBinEmpty);
+    }
+    for id in entry_ids {
+        if let Some(entry) = db.entry_mut(id) {
+            entry.remove();
+        }
+    }
+    for id in group_ids {
+        // GroupMut::remove also drops the subfolder's entries and nested folders.
+        if let Some(group) = db.group_mut(id) {
+            group.remove();
+        }
+    }
+
+    let output_path = options.output_path;
+    let (output_group_count, output_entry_count) = save_as_kdbx41_verified(
+        &mut db,
+        input,
+        &output_path,
+        credentials,
+        options.force,
+        SaveAsVerification {
+            expected_group_count: input_group_count - removed_groups,
+            expected_entry_count: input_entry_count - removed_entries,
+        },
+        |_| Ok(()),
+    )?;
+    Ok(write_report(
+        WriteOperation::EmptyRecycleBin,
+        input,
+        output_path,
+        input_version,
+        input_group_count,
+        input_entry_count,
+        output_group_count,
+        output_entry_count,
+        Some(bin_id.uuid().to_string()),
+    ))
+}
+
 pub fn move_entry_save_as_with_credentials(
     input: impl AsRef<Path>,
     credentials: &VaultCredentials,
@@ -1537,10 +1606,12 @@ pub fn move_entry_save_as_with_credentials(
 }
 
 pub fn count_groups(db: &Database) -> usize {
-    fn walk(group: GroupRef<'_>) -> usize {
-        1 + group.groups().map(walk).sum::<usize>()
-    }
-    walk(db.root())
+    count_groups_in(db.root())
+}
+
+/// The group itself plus all nested subgroups.
+fn count_groups_in(group: GroupRef<'_>) -> usize {
+    1 + group.groups().map(count_groups_in).sum::<usize>()
 }
 
 fn ensure_input_output_distinct(input: &Path, output: &Path) -> Result<()> {
@@ -2543,6 +2614,72 @@ mod tests {
             let err =
                 show_entry(&reopened, &target, false).expect_err("deleted entry should be absent");
             assert!(matches!(err, AnahtarError::EntryNotFound(_)));
+        }
+    }
+
+    #[test]
+    fn empty_recycle_bin_removes_bin_contents_and_keeps_the_rest() {
+        let input = Path::new("../../test-vaults/generated/phase3-base.kdbx");
+        if input.exists() {
+            let credentials = VaultCredentials::password_only("testpass");
+            let dir = tempfile::tempdir().unwrap();
+            let options = |name: &str| SaveAsOptions {
+                output_path: dir.path().join(name),
+                force: false,
+            };
+            let no_bin = empty_recycle_bin_save_as_with_credentials(
+                input,
+                &credentials,
+                options("no-bin.kdbx"),
+            )
+            .expect_err("vault without a bin has nothing to empty");
+            assert!(matches!(no_bin, AnahtarError::GroupNotFound(_)));
+
+            let before = open_database(input, "testpass").unwrap();
+            let ids: Vec<String> = list_entries(&before).into_iter().map(|e| e.id).collect();
+            let (trashed, nested, kept) = (&ids[0], &ids[1], &ids[2..]);
+
+            let a = options("a.kdbx").output_path;
+            trash_entry_save_as_with_credentials(input, &credentials, options("a.kdbx"), trashed)
+                .unwrap();
+            let b = options("b.kdbx").output_path;
+            add_group_save_as_with_credentials(
+                &a,
+                &credentials,
+                options("b.kdbx"),
+                "Recycle Bin/Old",
+            )
+            .unwrap();
+            let c = options("c.kdbx").output_path;
+            move_entry_save_as_with_credentials(
+                &b,
+                &credentials,
+                options("c.kdbx"),
+                &EntrySelector::Id(nested.clone()),
+                "Recycle Bin/Old",
+            )
+            .unwrap();
+
+            let report =
+                empty_recycle_bin_save_as_with_credentials(&c, &credentials, options("d.kdbx"))
+                    .unwrap();
+            assert_eq!(report.operation, WriteOperation::EmptyRecycleBin);
+            assert_eq!(report.output_entry_count, report.input_entry_count - 2);
+            assert_eq!(report.output_group_count, report.input_group_count - 1);
+
+            let emptied = open_database(&report.output_path, "testpass").unwrap();
+            let left: Vec<String> = list_entries(&emptied).into_iter().map(|e| e.id).collect();
+            assert_eq!(left, kept.to_vec());
+            let bin = emptied.recycle_bin().expect("bin group is kept");
+            assert_eq!(bin.entries().count() + bin.groups().count(), 0);
+
+            let err = empty_recycle_bin_save_as_with_credentials(
+                &report.output_path,
+                &credentials,
+                options("e.kdbx"),
+            )
+            .expect_err("emptying an empty bin must not write");
+            assert!(matches!(err, AnahtarError::RecycleBinEmpty));
         }
     }
 

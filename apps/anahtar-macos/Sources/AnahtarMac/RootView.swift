@@ -136,6 +136,8 @@ struct ToastView: View {
 
 struct UnlockView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var commandLine = CommandLineToolModel.shared
+    @AppStorage(CommandLineToolModel.cardDismissedKey) private var cliCardDismissed = false
     @FocusState private var passwordFocused: Bool
     @State private var showMoreOptions = false
 
@@ -154,6 +156,9 @@ struct UnlockView: View {
             }
             Text(L10n.text("unlock.subtitle"))
                 .foregroundStyle(.secondary)
+            if !cliCardDismissed, commandLine.bundledCli != nil, !commandLine.isInstalled || commandLine.message != nil {
+                cliCard
+            }
 
             LabeledContent(L10n.text("unlock.vault_file")) {
                 HStack {
@@ -228,6 +233,7 @@ struct UnlockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             showMoreOptions = !model.keyFilePath.isEmpty
+            commandLine.refresh()
             requestPasswordFocus()
         }
         .onChange(of: model.keyFilePath) { newValue in
@@ -236,6 +242,38 @@ struct UnlockView: View {
         .onChange(of: model.unlockPasswordFocusRequest) { _ in
             requestPasswordFocus()
         }
+    }
+
+    private var cliCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "terminal")
+                    .accessibilityHidden(true)
+                Text(L10n.text("cli.card_title"))
+                    .fontWeight(.semibold)
+                Spacer()
+                if !commandLine.isInstalled {
+                    Button(L10n.text("cli.install")) { commandLine.install() }
+                        .disabled(commandLine.busy)
+                }
+                Button {
+                    cliCardDismissed = true
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(L10n.text("cli.card_dismiss"))
+                .help(L10n.text("cli.card_dismiss"))
+            }
+            if commandLine.message == nil {
+                Text(commandLine.statusText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            CommandLineResultView(commandLine: commandLine)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func requestPasswordFocus() {
@@ -338,6 +376,10 @@ struct GroupListView: View {
                     .disabled(model.selectedGroup == nil)
                 Button(L10n.text("folders.delete")) { model.deleteSelectedGroup() }
                     .disabled(model.selectedGroup == nil)
+                if model.isRecycleBinSelected {
+                    Button(L10n.text("folders.empty_bin")) { model.emptyRecycleBin() }
+                        .disabled(model.recycleBinEntryCount == 0)
+                }
             }
             .buttonStyle(.borderless)
             .padding(8)
@@ -408,6 +450,15 @@ struct EntryListView: View {
                 Button("＋") { model.prepareAddEntry() }
                     .help(L10n.text("items.add"))
                     .accessibilityLabel(L10n.text("items.add"))
+                // Mouse path for e / dd; these lived in the removed detail pane.
+                Button("✎") { model.prepareEditEntry() }
+                    .help(L10n.text("detail.edit"))
+                    .accessibilityLabel(L10n.text("detail.edit"))
+                    .disabled(model.selectedDetail == nil)
+                Button("⌫") { model.deleteSelectedEntry() }
+                    .help(L10n.text("detail.trash"))
+                    .accessibilityLabel(L10n.text("detail.trash"))
+                    .disabled(model.selectedEntryID == nil)
                 Spacer()
             }
             .buttonStyle(.borderless)

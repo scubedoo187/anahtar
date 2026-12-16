@@ -10,6 +10,7 @@ import AnahtarDiagnostics
 import AnahtarEntryDestination
 import AnahtarPasswordGenerator
 import AnahtarKeymap
+import AnahtarAgentIpc
 
 struct RecentVault: Codable, Identifiable, Hashable {
     var id: String { path }
@@ -139,6 +140,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var clipboardClearInterval = SecurityIntervalPreferences.loadClipboardClear()
     @Published private(set) var minimizeAfterPasswordCopy = SecurityIntervalPreferences.loadMinimizeAfterPasswordCopy()
     @Published private(set) var passwordGeneratorOptions = PasswordGeneratorPreferences.load()
+    @Published var agentAccessEnabled = AppModel.loadAgentAccessEnabled()
+    var agentServer: AgentSocketServer?
+    var agentGrants = AgentGrantStore()
+    var pendingAgentApproval: PendingAgentApproval?
 
     private static let recentVaultsKey = "AnahtarRecentVaults"
     private static var browserSignInPreviewEnabled: Bool {
@@ -213,6 +218,13 @@ final class AppModel: ObservableObject {
     init() {
         loadRecentVaults()
         configureGlobalShortcut()
+        syncAgentDisabledMarker()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stopAgentServer()
+                try? FileManager.default.removeItem(atPath: Self.agentDisabledMarkerPath)
+            }
+        }
         if let recent = recentVaults.first {
             vaultPath = recent.path
             keyFilePath = recent.keyFilePath ?? ""
@@ -289,7 +301,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func bringAnahtarToFront() {
+    func bringAnahtarToFront() {
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         let candidates = NSApp.windows.filter { !($0 is NSPanel) }
@@ -536,9 +548,12 @@ final class AppModel: ObservableObject {
 
     func deleteSelectedEntry() {
         guard unlocked, let selectedEntryID else { return }
+        // Items already in the recycle bin are deleted for good (D14).
+        let permanent = entries.first { $0.id == selectedEntryID }
+            .map { isPath(normalizeGroupPath($0.group_path), inside: recycleBinPath) } ?? false
         guard confirm(
-            title: L10n.text("items.trash_title"),
-            message: L10n.text("items.trash_message")
+            title: L10n.text(permanent ? "items.delete_permanently_title" : "items.trash_title"),
+            message: L10n.text(permanent ? "items.delete_permanently_message" : "items.trash_message")
         ) else { return }
         let request = EntryIdFfiRequest(
             path: vaultPath,
@@ -552,10 +567,34 @@ final class AppModel: ObservableObject {
         let list = filteredEntries
         let index = list.firstIndex { $0.id == selectedEntryID }
         let nextID = index.flatMap { i in i + 1 < list.count ? list[i + 1].id : (i > 0 ? list[i - 1].id : nil) }
-        perform(write: true, { try $0.trashEntry(request) }) { [weak self] report in
+        perform(write: true, { try permanent ? $0.deleteEntry(request) : $0.trashEntry(request) }) { [weak self] report in
             guard let self else { return }
             await refreshAfterWrite(selecting: nextID)
-            statusMessage = "\(L10n.text("items.moved_to_trash")) \(writeStatus(report))"
+            statusMessage = "\(L10n.text(permanent ? "items.deleted_permanently" : "items.moved_to_trash")) \(writeStatus(report))"
+        }
+    }
+
+    var isRecycleBinSelected: Bool {
+        selectedGroup != nil && selectedGroup == recycleBinPath
+    }
+
+    /// Entries in the recycle bin and its subfolders.
+    var recycleBinEntryCount: Int {
+        entries.filter { isPath(normalizeGroupPath($0.group_path), inside: recycleBinPath) }.count
+    }
+
+    func emptyRecycleBin() {
+        let count = recycleBinEntryCount
+        guard unlocked, count > 0 else { return }
+        guard confirm(
+            title: L10n.text("folders.empty_bin_title"),
+            message: L10n.format("folders.empty_bin_message", count)
+        ) else { return }
+        let request = VaultWriteFfiRequest(path: vaultPath, password: currentPasswordForSession(), key_file: optionalKeyFilePath(), backup_dir: nil, no_backup: false)
+        perform(write: true, { try $0.emptyRecycleBin(request) }) { [weak self] report in
+            guard let self else { return }
+            await refreshAfterWrite(selecting: nil)
+            statusMessage = "\(L10n.text("folders.bin_emptied")) \(writeStatus(report))"
         }
     }
 
@@ -800,6 +839,7 @@ final class AppModel: ObservableObject {
             unlocked = true
             sessionPassword = password
             startPasskeyIpcServer()
+            startAgentServer()
             startIdleLockMonitor()
             rememberCurrentVault()
             cancelCreateVault()
@@ -850,6 +890,7 @@ final class AppModel: ObservableObject {
                 unlocked = true
                 sessionPassword = password
                 startPasskeyIpcServer()
+                startAgentServer()
                 startIdleLockMonitor()
                 rememberCurrentVault()
                 masterPassword = ""
@@ -1029,6 +1070,7 @@ final class AppModel: ObservableObject {
             )
         }
         stopPasskeyIpcServer(allowPendingResponses: true)
+        stopAgentServer()
         if unlocked {
             savedCursors[vaultPath] = SavedCursor(
                 focus: focus == .items ? .items : .groups,

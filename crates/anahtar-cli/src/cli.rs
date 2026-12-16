@@ -242,6 +242,99 @@ pub enum Command {
         #[arg(long)]
         clear_after: Option<u64>,
     },
+    /// Unlock a vault for scripts without the app: read and run use it without asking until it expires.
+    #[command(
+        after_help = "While the session runs, any program running as you can read items from this vault without approval. Run `anahtar lock` when you are done."
+    )]
+    Unlock {
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// Session length: 1h, 4h, 90m, ... (15 minutes to 12 hours). Default: config session-ttl, else 4h.
+        #[arg(long, value_name = "LENGTH")]
+        ttl: Option<String>,
+    },
+    /// End the session started by `anahtar unlock`.
+    Lock,
+    #[command(hide = true)]
+    SessionServe {
+        #[arg(long)]
+        vault: PathBuf,
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        #[arg(long)]
+        expires_at: u64,
+        #[arg(long)]
+        socket: PathBuf,
+    },
+    /// Show the `anahtar unlock` session and whether the Anahtar app is unlocked.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Status {
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    /// Print one value: from the `anahtar unlock` session, or from the Anahtar app after you approve it there.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Read {
+        /// Use the app (asks for approval) or the `anahtar unlock` session. Default: the session when one runs, else the app.
+        #[arg(long, value_enum)]
+        via: Option<crate::agent::Via>,
+        /// anahtar://<folder>/<title>/<field> or anahtar://<id>/<field>
+        reference: String,
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    /// Copy one value to the clipboard without printing it (same sources as `read`); it is cleared after a delay.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Copy {
+        /// Use the app (asks for approval) or the `anahtar unlock` session. Default: the session when one runs, else the app.
+        #[arg(long, value_enum)]
+        via: Option<crate::agent::Via>,
+        /// anahtar://<folder>/<title>/<field> or anahtar://<id>/<field>
+        reference: String,
+        /// Clear the clipboard after SECS if it still holds the value (default: config clipboard-clear-after; 0 keeps it).
+        #[arg(long, value_name = "SECS")]
+        clear_after: Option<u64>,
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+    },
+    #[command(hide = true)]
+    ClipboardClear {
+        #[arg(long)]
+        after: u64,
+    },
+    /// Run a command with values from Anahtar in its environment; they are masked in its output.
+    #[command(after_help = crate::agent::EXIT_CODES_HELP)]
+    Run {
+        /// Use the app (asks for approval) or the `anahtar unlock` session. Default: the session when one runs, else the app.
+        #[arg(long, value_enum)]
+        via: Option<crate::agent::Via>,
+        /// Environment variable to set, e.g. GITHUB_TOKEN=anahtar://Web/GitHub/password
+        #[arg(long = "env", value_name = "NAME=REF", required = true)]
+        env: Vec<String>,
+        /// Report Anahtar errors as JSON on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Wait up to SECS for the vault to be unlocked.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<f64>,
+        /// Do not replace the values in the command's output.
+        #[arg(long)]
+        no_mask: bool,
+        /// The command and its arguments, after --
+        #[arg(last = true, required = true, value_name = "CMD")]
+        command: Vec<String>,
+    },
     /// Display or copy a TOTP code without exposing the OTP URI.
     Totp {
         #[arg(long)]
@@ -331,9 +424,23 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ConfigSetCommand {
-    Vault { path: PathBuf },
-    KeyFile { path: PathBuf },
-    BackupDir { path: PathBuf },
-    GeneratorLength { n: usize },
-    ClipboardClearAfter { seconds: u64 },
+    Vault {
+        path: PathBuf,
+    },
+    KeyFile {
+        path: PathBuf,
+    },
+    BackupDir {
+        path: PathBuf,
+    },
+    GeneratorLength {
+        n: usize,
+    },
+    ClipboardClearAfter {
+        seconds: u64,
+    },
+    /// Length of `anahtar unlock` sessions: 4h, 90m, or minutes (15 minutes to 12 hours).
+    SessionTtl {
+        length: String,
+    },
 }

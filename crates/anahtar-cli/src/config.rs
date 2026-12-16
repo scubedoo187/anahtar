@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf};
 
 pub const DEFAULT_GENERATOR_LENGTH: usize = 32;
 pub const DEFAULT_CLIPBOARD_CLEAR_SECONDS: u64 = 30;
+pub const DEFAULT_SESSION_TTL_MINUTES: u32 = 240;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +16,8 @@ pub struct AnahtarConfig {
     pub backup_dir: Option<PathBuf>,
     pub generator_length: usize,
     pub clipboard_clear_after_seconds: u64,
+    /// Length of an `anahtar unlock` session.
+    pub session_ttl_minutes: u32,
 }
 
 impl Default for AnahtarConfig {
@@ -25,6 +28,7 @@ impl Default for AnahtarConfig {
             backup_dir: None,
             generator_length: DEFAULT_GENERATOR_LENGTH,
             clipboard_clear_after_seconds: DEFAULT_CLIPBOARD_CLEAR_SECONDS,
+            session_ttl_minutes: DEFAULT_SESSION_TTL_MINUTES,
         }
     }
 }
@@ -60,7 +64,32 @@ pub fn save_config(config: &AnahtarConfig) -> Result<()> {
 pub fn validate_config(config: &AnahtarConfig) -> Result<()> {
     validate_generator_length(config.generator_length)?;
     validate_clear_after(config.clipboard_clear_after_seconds)?;
+    validate_session_ttl(config.session_ttl_minutes)?;
     Ok(())
+}
+
+pub fn validate_session_ttl(minutes: u32) -> Result<()> {
+    if !(15..=720).contains(&minutes) {
+        anyhow::bail!("session length must be between 15 minutes and 12 hours");
+    }
+    Ok(())
+}
+
+/// `4h`, `90m`, or plain minutes (`240`), 15 minutes to 12 hours.
+pub fn parse_session_ttl(text: &str) -> Result<u32> {
+    let text = text.trim();
+    let (number, factor) = match (text.strip_suffix('h'), text.strip_suffix('m')) {
+        (Some(hours), _) => (hours, 60),
+        (_, Some(minutes)) => (minutes, 1),
+        _ => (text, 1),
+    };
+    let minutes = number
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| n.checked_mul(factor))
+        .with_context(|| format!("invalid session length {text:?}; use 4h, 90m, or 240"))?;
+    validate_session_ttl(minutes)?;
+    Ok(minutes)
 }
 
 pub fn validate_generator_length(n: usize) -> Result<()> {
@@ -114,6 +143,7 @@ pub fn handle_config(command: ConfigCommand) -> Result<()> {
                 "clipboard-clear-after" | "clipboard_clear_after_seconds" => {
                     println!("{}", config.clipboard_clear_after_seconds)
                 }
+                "session-ttl" | "session_ttl_minutes" => println!("{}", config.session_ttl_minutes),
                 _ => anyhow::bail!("unknown config key: {key}"),
             }
         }
@@ -142,6 +172,9 @@ pub fn handle_config(command: ConfigCommand) -> Result<()> {
                     validate_clear_after(seconds)?;
                     config.clipboard_clear_after_seconds = seconds;
                 }
+                ConfigSetCommand::SessionTtl { length } => {
+                    config.session_ttl_minutes = parse_session_ttl(&length)?;
+                }
             }
             save_config(&config)?;
             println!("Config saved: {}", config_path()?.display());
@@ -163,8 +196,42 @@ fn canonicalize_existing_file(path: PathBuf, label: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::canonicalize_existing_file;
+    use super::{canonicalize_existing_file, parse_session_ttl, AnahtarConfig};
     use std::fs;
+
+    #[test]
+    fn session_ttl_accepts_hours_minutes_and_plain_minutes() {
+        for (text, minutes) in [
+            ("4h", 240),
+            ("90m", 90),
+            ("240", 240),
+            ("15m", 15),
+            ("12h", 720),
+            (" 1h ", 60),
+        ] {
+            assert_eq!(parse_session_ttl(text).unwrap(), minutes, "{text}");
+        }
+        for bad in [
+            "14m",
+            "13h",
+            "721",
+            "0",
+            "",
+            "h",
+            "4d",
+            "-1h",
+            "1.5h",
+            "99999999999h",
+        ] {
+            assert!(parse_session_ttl(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn old_config_files_get_the_default_session_ttl() {
+        let config: AnahtarConfig = toml::from_str("generator_length = 20\n").unwrap();
+        assert_eq!(config.session_ttl_minutes, 240);
+    }
 
     #[test]
     fn canonicalize_vault_path_requires_existing_file() {
